@@ -1,0 +1,257 @@
+<p align="center">
+  <img src="./static/image/fateloom-logo.png" alt="FateLoom / 织命录" width="720" />
+</p>
+
+<h1 align="center">织命录 FateLoom</h1>
+
+<p align="center">
+  <strong>面向虚构世界的叙事模拟引擎。</strong>
+  <br />
+  把故事变成知识图谱、角色智能体、社会模拟和命运报告。
+</p>
+
+<p align="center">
+  <a href="./README.md">English</a>
+  ·
+  <a href="#快速开始">快速开始</a>
+  ·
+  <a href="#windows-exe--安装包">Windows EXE</a>
+  ·
+  <a href="./NOTICE">署名说明</a>
+</p>
+
+<p align="center">
+  <img alt="License" src="https://img.shields.io/badge/license-AGPL--3.0--only-black?style=for-the-badge" />
+  <img alt="Python" src="https://img.shields.io/badge/Python-3.11%2B-111827?style=for-the-badge&logo=python" />
+  <img alt="Vue" src="https://img.shields.io/badge/Vue-3-111827?style=for-the-badge&logo=vuedotjs" />
+  <img alt="Flask" src="https://img.shields.io/badge/Flask-API-111827?style=for-the-badge&logo=flask" />
+</p>
+
+---
+
+## 织命录是什么？
+
+织命录 FateLoom 是一个开源引擎，专注于 **虚构世界建模、角色命运推演、剧情发展预测**。
+
+它可以读取小说、设定集、角色小传、大纲、世界观草稿等种子材料，将其转换为本地知识图谱；再基于图谱生成角色智能体，运行多 Agent 社会模拟，最终产出结构化预测报告或长篇章节。
+
+```text
+种子材料
+  -> 本地知识图谱
+  -> 角色智能体
+  -> 多 Agent 社会模拟
+  -> 命运预测报告
+```
+
+它适合回答这些问题：
+
+- 这个虚构世界接下来可能发生什么？
+- 如果注入一个新事件、冲突或约束，不同角色会如何反应？
+- 哪些关系、暗线和隐藏力量正在推动故事进入下一个状态？
+- 长篇创作中，如何维护角色、时间线、世界规则和文风连续性？
+
+## 亮点
+
+| 层次 | FateLoom 负责什么 |
+| --- | --- |
+| 世界记忆 | 从上传材料构建本地 JSON 知识图谱。 |
+| 角色设计 | 基于图谱生成 persona、角色动机、行为倾向和社会位置。 |
+| 社会模拟 | 基于 CAMEL-OASIS 运行多 Agent 推演。 |
+| 报告生成 | 产出带图谱支撑的结构化剧情预测报告。 |
+| 长篇创作 | 支持角色卡、叙事配置、章节生成、checkpoint 和 rollback。 |
+| 文风控制 | 从参考书抽象文风特征，不复制原文表达。 |
+
+## 产品模式
+
+### 命运推演
+
+适合用来探索故事未来、角色选择、阵营冲突和世界状态变化。
+
+```text
+种子材料
+  -> ontology
+  -> 图谱
+  -> persona
+  -> 模拟配置
+  -> 社会模拟
+  -> 预测报告
+  -> 报告 / Agent 深度互动
+```
+
+### 长篇创作
+
+适合生成章节，同时把连续性、人物状态和时间线显性维护起来。
+
+```text
+世界观 / 角色 / 大纲材料
+  -> 故事图谱
+  -> 角色卡
+  -> 人工复核
+  -> 叙事配置
+  -> 章节生成
+  -> 审稿 / checkpoint / rollback
+```
+
+## Logo 与品牌资产
+
+仓库内已经包含 FateLoom 的 README 和前端品牌资产：
+
+```text
+static/image/fateloom-logo.png
+static/image/fateloom-logo.webp
+frontend/public/fateloom-icon.png
+frontend/src/assets/logo/fateloom-hero.png
+```
+
+## 项目架构
+
+```text
+FateLoom
+├─ backend/        Python / Flask API，图谱、模拟、报告、小说服务
+├─ frontend/       Vue 3 / Vite 前端界面
+├─ locales/        前后端共享 zh/en 语言包
+├─ static/image/   README 与公开文档品牌资产
+├─ scripts/        工具脚本
+└─ installer/      Windows 安装包定义
+```
+
+核心技术栈：
+
+- Backend：Python、Flask、OpenAI-compatible LLM client
+- Frontend：Vue 3、Vite、vue-i18n、D3
+- Memory：默认本地 JSON 图谱存储
+- Simulation：CAMEL-OASIS runner
+- Packaging：Docker、PyInstaller、Inno Setup
+
+## 快速开始
+
+### 环境要求
+
+- Node.js 18+
+- Python 3.11 或 3.12
+- uv
+- OpenAI-compatible LLM API key
+
+### 安装依赖
+
+```bash
+npm run setup:all
+```
+
+### 配置
+
+```bash
+cp .env.example .env
+```
+
+编辑 `.env`：
+
+```env
+LLM_API_KEY=your_api_key_here
+LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+LLM_MODEL_NAME=qwen-plus
+
+FLASK_PORT=5003
+SECRET_KEY=change-me-to-a-random-secret
+
+# 可选。设为 none 时使用文件兜底。
+TIMELINE_DATABASE_URL=none
+```
+
+### 启动
+
+```bash
+npm run dev
+```
+
+默认地址：
+
+- 前端：`http://localhost:3000`
+- 后端 API：`http://localhost:5003`
+
+## 常用命令
+
+```bash
+npm run frontend             # 只启动前端
+npm run backend              # 只启动后端
+npm run build                # 前端生产构建
+npm run setup:backend        # 同步后端依赖
+npm run style:parser:check   # 检查参考书解析能力
+```
+
+## Windows EXE / 安装包
+
+FateLoom 支持打包成 Windows 桌面应用。打包后的 exe 会把 Vue 前端静态文件内置到 Flask 后端，启动本地服务 `127.0.0.1:5003`，并自动打开浏览器。
+
+运行数据和设置文件默认保存到：
+
+```text
+%LOCALAPPDATA%\FateLoom
+```
+
+在 Windows 上构建 exe：
+
+```powershell
+npm run build:windows
+```
+
+输出文件：
+
+```text
+backend\dist\FateLoom.exe
+```
+
+使用 Inno Setup 构建安装包：
+
+```powershell
+npm run build:windows:installer
+```
+
+输出文件：
+
+```text
+installer\windows\Output\FateLoom-Setup.exe
+```
+
+## 可选 PostgreSQL 时间线
+
+默认项目状态和图谱记忆基于文件持久化。PostgreSQL 只用于可选的长篇时间线工作流。
+
+```bash
+docker compose -f docker-compose.postgres.yml up -d
+```
+
+## 文风控制器安全边界
+
+Style Controller 可解析 TXT、MD、EPUB、PDF、MOBI、AZW3、EQU 参考书，并抽取节奏、句式、对白密度、场景推进、描写比例等抽象文风特征。
+
+安全边界：
+
+- 参考书只用于抽象文风分析。
+- 系统不应把长篇原文、专名、桥段或标志性表达写入生成文风配置。
+- 解析结果会记录 `parse_mode`、`parse_quality`、`parser_notes`，低置信度解析不会被伪装成高质量样本。
+
+可选解析工具：
+
+```bash
+# Debian / Ubuntu
+sudo apt update && sudo apt install -y calibre
+
+# macOS
+brew install --cask calibre
+
+# 轻量备选
+python -m pip install kindleunpack
+```
+
+## 与 MiroFish 的关系
+
+FateLoom 是基于 [MiroFish](https://github.com/666ghj/MiroFish) 的叙事世界垂直化衍生与改造项目。
+
+MiroFish 的定位是更宽泛的多 Agent 群体智能预测引擎。FateLoom 将方向收束到虚构世界建模、小说/设定集理解、角色命运推演、剧情发展预测，以及具备连续性约束的长篇生成。
+
+为了与上游许可证保持兼容，本项目采用 GNU Affero General Public License v3.0 开源。详见 [NOTICE](./NOTICE)。
+
+## 开源许可证
+
+FateLoom 采用 GNU Affero General Public License v3.0 开源，详见 [LICENSE](./LICENSE)。

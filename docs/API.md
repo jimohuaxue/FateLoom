@@ -1,0 +1,247 @@
+# FateLoom / 织命录 API 概览
+
+Backend 默认地址：`http://localhost:5003`
+
+> 本文档记录当前 Flask route 实际暴露的接口。接口统一返回 JSON，常见结构为：
+>
+> ```json
+> { "success": true, "data": {} }
+> ```
+>
+> 失败时通常返回：
+>
+> ```json
+> { "success": false, "error": "错误信息" }
+> ```
+>
+> 关键写接口已接入 Pydantic 入参校验。参数类型错误会返回 `400`：
+>
+> ```json
+> { "success": false, "error": "请求参数校验失败", "details": [] }
+> ```
+
+## 1. Health
+
+| Method | Path | 用途 |
+|---|---|---|
+| GET | `/health` | 后端健康检查 |
+
+## 2. Settings
+
+| Method | Path | 用途 |
+|---|---|---|
+| GET | `/api/settings` | 读取当前 LLM 设置，密钥脱敏 |
+| POST | `/api/settings` | 保存 LLM API Key / Base URL / Model |
+| POST | `/api/settings/fetch-models` | 从 OpenAI-compatible provider 拉取模型列表 |
+
+## 3. Graph
+
+| Method | Path | 用途 |
+|---|---|---|
+| GET | `/api/graph/project/<project_id>` | 获取图谱项目详情 |
+| GET | `/api/graph/project/list` | 列出图谱项目 |
+| DELETE | `/api/graph/project/<project_id>` | 删除图谱项目 |
+| POST | `/api/graph/project/<project_id>/reset` | 重置图谱项目状态 |
+| POST | `/api/graph/ontology/generate` | 上传材料并生成 ontology |
+| POST | `/api/graph/build` | 基于 ontology 构建本地图谱 |
+| GET | `/api/graph/task/<task_id>` | 查询任务状态 |
+| GET | `/api/graph/tasks` | 查询任务列表 |
+| GET | `/api/graph/data/<graph_id>` | 获取图谱数据 |
+| DELETE | `/api/graph/delete/<graph_id>` | 删除图谱 |
+
+## 4. Simulation
+
+| Method | Path | 用途 |
+|---|---|---|
+| GET | `/api/simulation/entities/<graph_id>` | 读取图谱实体 |
+| GET | `/api/simulation/entities/<graph_id>/<entity_uuid>` | 读取单个实体详情 |
+| GET | `/api/simulation/entities/<graph_id>/by-type/<entity_type>` | 按实体类型读取 |
+| POST | `/api/simulation/create` | 创建模拟 |
+| POST | `/api/simulation/prepare` | 准备模拟配置/profile |
+| POST | `/api/simulation/prepare/status` | 查询准备进度 |
+| GET | `/api/simulation/<simulation_id>` | 获取模拟详情 |
+| GET | `/api/simulation/list` | 列出模拟 |
+| GET | `/api/simulation/history` | 模拟历史 |
+| GET | `/api/simulation/<simulation_id>/profiles` | 获取 profiles |
+| GET | `/api/simulation/<simulation_id>/profiles/realtime` | 实时 profiles |
+| GET | `/api/simulation/<simulation_id>/config` | 获取模拟配置 |
+| GET | `/api/simulation/<simulation_id>/config/realtime` | 实时配置 |
+| GET | `/api/simulation/<simulation_id>/config/download` | 下载配置 |
+| GET | `/api/simulation/script/<script_name>/download` | 下载 runner 脚本 |
+| POST | `/api/simulation/generate-profiles` | 生成 OASIS profiles |
+| POST | `/api/simulation/start` | 启动模拟 |
+| POST | `/api/simulation/stop` | 停止模拟 |
+| GET | `/api/simulation/<simulation_id>/run-status` | 运行状态 |
+| GET | `/api/simulation/<simulation_id>/run-status/detail` | 运行状态详情 |
+| GET | `/api/simulation/<simulation_id>/actions` | action 日志 |
+| GET | `/api/simulation/<simulation_id>/timeline` | 模拟时间线 |
+| GET | `/api/simulation/<simulation_id>/agent-stats` | Agent 统计 |
+| GET | `/api/simulation/<simulation_id>/posts` | 模拟 posts |
+| GET | `/api/simulation/<simulation_id>/comments` | 模拟 comments |
+| POST | `/api/simulation/interview` | 单个 Agent 访谈 |
+| POST | `/api/simulation/interview/batch` | 批量访谈 |
+| POST | `/api/simulation/interview/all` | 全员访谈 |
+| POST | `/api/simulation/interview/history` | 访谈历史 |
+| POST | `/api/simulation/env-status` | 查询模拟环境状态 |
+| POST | `/api/simulation/close-env` | 关闭模拟环境 |
+
+## 5. Report
+
+| Method | Path | 用途 |
+|---|---|---|
+| POST | `/api/report/generate` | 异步生成报告 |
+| POST | `/api/report/generate/status` | 查询报告生成任务 |
+| GET | `/api/report/<report_id>` | 获取报告 |
+| GET | `/api/report/by-simulation/<simulation_id>` | 按模拟获取报告 |
+| GET | `/api/report/list` | 列出报告 |
+| GET | `/api/report/<report_id>/download` | 下载报告 |
+| DELETE | `/api/report/<report_id>` | 删除报告 |
+| POST | `/api/report/chat` | 报告上下文问答 |
+| GET | `/api/report/<report_id>/progress` | 报告进度 |
+| GET | `/api/report/<report_id>/sections` | 报告章节列表 |
+| GET | `/api/report/<report_id>/section/<section_index>` | 报告指定章节 |
+| GET | `/api/report/check/<simulation_id>` | 检查模拟是否已有报告 |
+| GET | `/api/report/<report_id>/agent-log` | Agent 日志 |
+| GET | `/api/report/<report_id>/agent-log/stream` | Agent 日志流 |
+| GET | `/api/report/<report_id>/console-log` | Console 日志 |
+| GET | `/api/report/<report_id>/console-log/stream` | Console 日志流 |
+| POST | `/api/report/tools/search` | 图谱搜索工具 |
+| POST | `/api/report/tools/statistics` | 图谱统计工具 |
+
+## 6. Novel
+
+Novel API 已按职责拆分到 `backend/app/api/novel/`：
+
+```text
+projects.py     项目、材料上传、图谱构建
+checkpoints.py  项目级 checkpoint/diff/rollback
+state.py        narrative state、偏好、timeline、一致性检查
+generation.py   角色、叙事配置、章节生成、chat、branch simulate
+chapters.py     章节 CRUD、版本、日志、下载、章节级 checkpoint
+schemas.py      Pydantic 请求/响应契约骨架
+utils.py        共享工具与 legacy helper
+```
+
+### 6.1 Project
+
+| Method | Path | 用途 |
+|---|---|---|
+| POST | `/api/novel/project` | 创建小说项目 |
+| GET | `/api/novel/project/<project_id>` | 获取小说项目 |
+| PUT | `/api/novel/project/<project_id>` | 更新世界观/角色/大纲/风格 |
+| GET | `/api/novel/project/list` | 列出小说项目 |
+| DELETE | `/api/novel/project/<project_id>` | 删除小说项目 |
+| POST | `/api/novel/project/<project_id>/upload` | 上传小说材料 |
+| POST | `/api/novel/project/<project_id>/build-graph` | 构建小说知识图谱 |
+
+### 6.2 Project Checkpoint
+
+| Method | Path | 用途 |
+|---|---|---|
+| GET | `/api/novel/project/<project_id>/checkpoints` | 项目 checkpoint 总览 |
+| GET | `/api/novel/project/<project_id>/checkpoint/<checkpoint_id>` | checkpoint manifest，可选状态内容 |
+| GET | `/api/novel/project/<project_id>/checkpoint/<checkpoint_id>/diff` | checkpoint diff |
+| GET/POST | `/api/novel/project/<project_id>/checkpoint/compare` | 对比 current/before/after 状态 |
+| POST | `/api/novel/project/<project_id>/checkpoint/<checkpoint_id>/rollback` | 回滚项目叙事状态 |
+
+### 6.3 Narrative State
+
+| Method | Path | 用途 |
+|---|---|---|
+| GET | `/api/novel/project/<project_id>/narrative-state` | 获取叙事状态 |
+| PUT | `/api/novel/project/<project_id>/narrative-state` | 更新叙事状态 |
+| GET | `/api/novel/project/<project_id>/author-preferences` | 获取作者偏好 |
+| PUT | `/api/novel/project/<project_id>/author-preferences` | 更新作者偏好 |
+| GET | `/api/novel/project/<project_id>/timeline` | 长篇 timeline database |
+| GET | `/api/novel/project/<project_id>/characters/reviews` | 角色卡复核历史 |
+| GET | `/api/novel/project/<project_id>/characters/review/<review_id>/diff` | 角色卡复核 diff |
+| POST | `/api/novel/project/<project_id>/characters/review/<review_id>/rollback` | 回滚角色卡到 before/after |
+| GET | `/api/novel/project/<project_id>/next-chapter-recommendation` | 下一章推荐卡 |
+| GET/POST | `/api/novel/project/<project_id>/chapters/consistency-check` | 章节连续性检查 |
+
+`/timeline` 当前读取顺序：PostgreSQL 表 `novel_timeline_events` 优先；数据库不可用或无数据时回退 `memory/longform/timeline_db.json`。章节确认写入时由 `TimelineRepository` 做文件 + PostgreSQL 双写。
+
+### 6.4 Generation
+
+| Method | Path | 用途 |
+|---|---|---|
+| POST | `/api/novel/project/<project_id>/characters/generate` | 生成角色卡 |
+| POST | `/api/novel/project/<project_id>/narrative-config/generate` | 生成叙事配置 |
+| GET | `/api/novel/project/<project_id>/narrative-config` | 获取叙事配置 |
+| POST | `/api/novel/chapter/generate` | 生成章节 |
+| POST | `/api/novel/chapter/chat` | 章节上下文对话 |
+| POST | `/api/novel/simulate` | 分支推演 |
+
+### 6.5 Chapter
+
+| Method | Path | 用途 |
+|---|---|---|
+| GET | `/api/novel/chapter/<chapter_id>` | 获取章节 |
+| PUT | `/api/novel/chapter/<chapter_id>` | 更新章节并保存版本快照 |
+| DELETE | `/api/novel/chapter/<chapter_id>` | 删除章节 |
+| GET | `/api/novel/project/<project_id>/chapters` | 列出项目章节 |
+| GET | `/api/novel/chapter/<chapter_id>/versions` | 列出章节版本 |
+| GET | `/api/novel/chapter/<chapter_id>/version/<version_id>/diff` | 章节版本 diff |
+| POST | `/api/novel/chapter/<chapter_id>/version/<version_id>/restore` | 恢复章节版本 |
+| POST | `/api/novel/chapter/<chapter_id>/confirm-state` | 确认叙事状态写回 |
+| GET | `/api/novel/chapter/<chapter_id>/agent-log` | 章节 Agent 日志 |
+| GET | `/api/novel/chapter/<chapter_id>/checkpoints` | 章节相关 checkpoint |
+| GET | `/api/novel/chapter/<chapter_id>/checkpoint-diff` | 当前章节 checkpoint diff |
+| GET | `/api/novel/chapter/<chapter_id>/checkpoint-diff/<checkpoint_id>` | 指定 checkpoint diff |
+| POST | `/api/novel/chapter/<chapter_id>/rollback-state` | 章节级状态回滚 |
+| GET | `/api/novel/chapter/<chapter_id>/download` | 下载章节 Markdown |
+
+### 6.6 Style Controller
+
+| Method | Path | 用途 |
+|---|---|---|
+| GET | `/api/novel/style/parser-capabilities` | 检查文风参考解析能力；返回 Calibre/kindleunpack 状态、安装建议、MOBI/AZW3/EQU 解析质量 |
+| GET | `/api/novel/project/<project_id>/style-references` | 列出项目文风参考书 |
+| POST | `/api/novel/project/<project_id>/style-references/upload` | 上传文风参考书；支持 TXT/MD/EPUB/PDF，MOBI/AZW3/EQU 依赖可选外部解析工具 |
+| POST | `/api/novel/project/<project_id>/style-references/<reference_id>/analyze` | 分析单本文风参考，默认异步任务 |
+| POST | `/api/novel/project/<project_id>/style-references/analyze` | 批量分析文风参考，默认异步任务 |
+| DELETE | `/api/novel/project/<project_id>/style-references/<reference_id>` | 删除文风参考及其解析文本 |
+| POST | `/api/novel/project/<project_id>/style/mix` | 按多本参考权重和滑杆参数生成候选文风配置 |
+| POST | `/api/novel/project/<project_id>/style/preview` | 使用候选/当前文风生成短文本预览 |
+| POST | `/api/novel/project/<project_id>/style/apply` | 应用候选文风到 `project.style` |
+| GET | `/api/novel/project/<project_id>/style/history` | 列出文风应用/回滚历史 |
+| GET | `/api/novel/project/<project_id>/style/history/<version_id>` | 读取单个文风历史版本 |
+| POST | `/api/novel/project/<project_id>/style/history/<version_id>/rollback` | 回滚到文风历史版本的 before/after 状态 |
+
+上传返回的参考书摘要会包含解析诊断字段：
+
+```json
+{
+  "parse_mode": "calibre_epub | calibre_txt | kindleunpack | epub_zip | file_parser | binary_best_effort_low_confidence | failed",
+  "parse_quality": "high | medium | low | failed | rejected",
+  "parser_notes": ["低置信度解析或异常提示"]
+}
+```
+## 7. API Schema 边界
+
+Pydantic 契约位于：
+
+```text
+backend/app/api/novel/schemas.py
+```
+
+当前已接入校验的关键写接口包括：
+
+```text
+POST /api/novel/project
+PUT  /api/novel/project/<project_id>
+PUT  /api/novel/project/<project_id>/narrative-state
+PUT  /api/novel/project/<project_id>/author-preferences
+POST /api/novel/project/<project_id>/characters/generate
+POST /api/novel/project/<project_id>/narrative-config/generate
+POST /api/novel/chapter/generate
+PUT  /api/novel/chapter/<chapter_id>
+POST /api/novel/chapter/<chapter_id>/confirm-state
+POST /api/novel/chapter/<chapter_id>/rollback-state
+POST /api/novel/project/<project_id>/checkpoint/compare
+POST /api/novel/project/<project_id>/checkpoint/<checkpoint_id>/rollback
+POST /api/novel/chapter/chat
+POST /api/novel/simulate
+```
+
+兼容策略：旧前端字段仍尽量保留，例如 `chat_history` 会映射到 schema 的 `history`。
