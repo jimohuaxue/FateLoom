@@ -1,0 +1,25 @@
+# 织命录 · Windows x64 桌面试用版
+
+本文介绍 Electron 独立窗口版，入口是 `desktop/main.cjs` 和 `backend/window_server.py`。它与旧的 PyInstaller 浏览器启动器分开构建。仓库提供源码和打包脚本，不含预编译的 Windows 程序。默认构建不签名。再分发时请提供对应版本的源码，保留 AGPL-3.0 和 NOTICE，并复核第三方组件的许可。
+
+## 运行
+
+- 安装或完整解压。运行 `FateLoom.exe`。参考 `desktop/使用说明.txt`。
+- 使用 Electron 45.8.2、CPython 3.12.16 和仓库的 `backend/uv.lock`。CAMEL、OASIS 和 PyTorch CPU 已含，不捆绑模型权重或服务商密钥。需要可用的 OpenAI 兼容服务才能调用模型。数据目录 `%LOCALAPPDATA%\FateLoom`，与安装目录分离。程序会启动本地子进程，使用 127.0.0.1 临时端口，只向本窗口的同源请求开放接口。退出后通过管道 EOF 关闭服务。可选 PostgreSQL 没有默认启用。
+- 试用版实现了 Electron 菜单、启动画面、窗口内配置入口。关闭窗口前请先等待写作或模拟任务完成。不同安装实例共用一份用户数据，升级前请做好备份。
+
+## 从源码重新构建
+
+请从干净目录构建，不要放入 `.env`、本地素材、密钥或用户数据。工具要求：Python 3.12、uv、Node 22+ 和 npm。建议将构建目录放在较短的路径，并保证至少 6 GB 余量。由 `build_desktop.py` 调用 `uv` 解析锁定的 Windows 依赖、编译前端、准备 Python、验证 Electron 下载、写入图标、运行冒烟测试并创建 ZIP。若需要安装包，可使用 Inno Setup 6.7.4 的 `ISCC.exe`。在仓库根目录的 PowerShell 中执行：
+
+```powershell
+python scripts/windows/build_desktop.py C:\FLBuild --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+```
+
+仅需免安装目录及 ZIP 时去掉 `--iscc`。输出目录必须此前不存在。Linux 交叉打包时，先在执行构建脚本的 Python 3.12 中安装 Flask、flask-cors、OpenAI、PyMuPDF、charset-normalizer、chardet、python-dotenv、pydantic、psycopg2-binary，然后不带 `--iscc` 构建。需要安装包时在 Windows 上执行 `ISCC.exe /O<输出目录> /DStage=<构建目录>\FateLoom /DTranslation=<构建目录>\zh.isl <构建目录>\setup.iss`。也可隔离使用 Wine 并改为相应盘符。注意桌面版构建不会读取旧的 `backend/fateloom-desktop.spec`。
+
+## 验证
+
+- `cd backend`，安装测试依赖后执行 `python -m pytest -q`。从项目根目录运行旧测试可能找不到 `app`。
+- `python scripts/windows/test_window.py C:\FLBuild\FateLoom\resources\engine`：在临时目录创建中文项目、导入文本、验证设置、重新打开、验证退出，不调用大型模型。
+- 只有从可信来源获得的完整包才能用于运行。未在原生 Windows 实机上验证，安装和桌面启动使用 Linux 上的隔离 Wine 环境测试。测试范围不包括外部模型计费调用、完整社会仿真或 PostgreSQL。

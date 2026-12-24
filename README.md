@@ -17,6 +17,8 @@
   ·
   <a href="#windows-exe--installer">Windows EXE</a>
   ·
+  <a href="./TODO.md">Roadmap (中文)</a>
+  ·
   <a href="./NOTICE">Attribution</a>
 </p>
 
@@ -189,7 +191,9 @@ npm run style:parser:check   # check reference-book parser capabilities
 
 ## Windows EXE / Installer
 
-FateLoom can be packaged as a Windows desktop app. The packaged executable bundles the built Vue frontend into Flask, starts a local server on `127.0.0.1:5003`, and opens the browser automatically.
+**Standalone desktop preview:** follow the [Windows build guide](WINDOWS-DESKTOP.md) to build from source. This edition uses Electron and a bundled Python runtime, selects a local port at startup, and runs in its own window. Configure your own model service. Do not publish your `.env`, logs or manuscripts.
+
+**Legacy browser launcher:** the npm commands below use PyInstaller and open the browser at `127.0.0.1:5003`. They do not build the standalone window. See [#1](https://github.com/jimohuaxue/FateLoom/issues/1) for known packaging issues.
 
 Runtime data and settings are stored under:
 

@@ -441,7 +441,8 @@ class SimulationRunner:
                 encoding='utf-8',  # 显式指定编码
                 bufsize=1,
                 env=env,  # 传递带有 UTF-8 设置的环境变量
-                start_new_session=True,  # 创建新进程组，确保服务器关闭时能终止所有相关进程
+                start_new_session=not IS_WINDOWS,
+                creationflags=subprocess.CREATE_NO_WINDOW if IS_WINDOWS else 0,
             )
             
             # 保存文件句柄以便后续关闭

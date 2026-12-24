@@ -171,6 +171,8 @@
     "heroTitleMain": "FateLoom",
     "heroSubtitleEn": "Graph-powered multi-agent narrative engine",
     "statusDatabase": "Database",
+    "localFiles": "Local files",
+    "setupModel": "Set up model",
     "statusLlmApi": "LLM API",
     "modePredictionHistory": "Prediction History",
     "modePredictionHistoryHint": "View recently generated prediction simulation projects."

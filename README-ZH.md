@@ -17,6 +17,8 @@
   ·
   <a href="#windows-exe--安装包">Windows EXE</a>
   ·
+  <a href="./TODO.md">开发计划</a>
+  ·
   <a href="./NOTICE">署名说明</a>
 </p>
 
@@ -189,7 +191,9 @@ npm run style:parser:check   # 检查参考书解析能力
 
 ## Windows EXE / 安装包
 
-FateLoom 支持打包成 Windows 桌面应用。打包后的 exe 会把 Vue 前端静态文件内置到 Flask 后端，启动本地服务 `127.0.0.1:5003`，并自动打开浏览器。
+**独立窗口版（试用）**：按 [Windows 桌面版构建说明](WINDOWS-DESKTOP.md) 从源码构建。这个版本使用 Electron 和内置 Python，启动时自动选择本地端口，不需要另开浏览器。模型服务需要自行配置。请勿公开包含密钥的 `.env`、日志或作品目录。
+
+**旧版浏览器启动器**：下面的 npm 命令使用 PyInstaller，打包后的程序通过 `127.0.0.1:5003` 打开浏览器。它不是独立窗口版；已知打包问题见 [#1](https://github.com/jimohuaxue/FateLoom/issues/1)。
 
 运行数据和设置文件默认保存到：
 

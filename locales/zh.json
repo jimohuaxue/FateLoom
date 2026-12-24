@@ -171,6 +171,8 @@
     "heroTitleMain": "FateLoom",
     "heroSubtitleEn": "Graph-powered multi-agent narrative engine",
     "statusDatabase": "数据库",
+    "localFiles": "本地文件",
+    "setupModel": "配置模型",
     "statusLlmApi": "LLM API",
     "modePredictionHistory": "预测历史",
     "modePredictionHistoryHint": "查看最近生成过的预测模拟项目。"

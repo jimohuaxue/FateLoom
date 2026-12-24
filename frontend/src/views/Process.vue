@@ -1092,7 +1092,7 @@ onUnmounted(() => {
 
 <style scoped>
 /* 变量 */
-:root {
+.process-page {
   --black: #000000;
   --white: #FFFFFF;
   --orange: #FF6B35;

@@ -9,6 +9,22 @@ Thumbs.db
 .env.development
 .env.test
 .env.production
+.env.*
+!.env.example
+!.env.docker.example
+*.pem
+*.p12
+*.pfx
+*.key
+.netrc
+.npmrc
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+/uploads/
+/logs/
 
 # Python
 __pycache__/
@@ -69,3 +85,4 @@ backend/*.spec.bak
 installer/windows/Output/
 *.exe
 *.msi
+FateLoom-*-Windows-*.zip

@@ -351,15 +351,18 @@
           <div class="hero-status-row">
             <span class="hero-status-item" :class="statusClass(systemStatus.database)">
               <span class="status-led"></span>
-              {{ $t('home.statusDatabase') }}
+              {{ $t(systemStatus.database.label === 'disabled' ? 'home.localFiles' : 'home.statusDatabase') }}
             </span>
-            <span class="hero-status-item" :class="statusClass(systemStatus.llm_api)">
+            <button v-if="systemStatus.llm_api.label === 'missing_key'" class="configure-model" @click="openSettings">
+              {{ $t('home.setupModel') }} →
+            </button>
+            <span v-else class="hero-status-item" :class="statusClass(systemStatus.llm_api)">
               <span class="status-led"></span>
               {{ $t('home.statusLlmApi') }}
             </span>
           </div>
 
-          <div class="decoration-square"></div>
+
         </div>
         
         <div class="hero-right">
@@ -758,6 +761,7 @@ const totalFileSize = computed(() => files.value.reduce((sum, file) => sum + (fi
 
 const statusClass = (status) => {
   if (!status || status.label === 'checking') return 'checking'
+  if (status.label === 'disabled') return 'local'
   return status.connected ? 'connected' : 'disconnected'
 }
 
@@ -1287,7 +1291,7 @@ const handleSubmit = () => {
 .library-warning { font-size:13px; line-height:1.6; padding:10px; background:#fff5df; color:#734515; }
 
 /* 全局变量与重置 */
-:root {
+.home-container {
   --black: #000000;
   --white: #FFFFFF;
   --orange: #FF4500;
@@ -1337,6 +1341,11 @@ const handleSubmit = () => {
   gap: 16px;
 }
 
+.navbar :deep(.switcher-trigger) {
+  color: #fff;
+  border-color: rgba(255, 255, 255, .4);
+  padding: 6px 12px;
+}
 .settings-btn {
   color: var(--white);
   background: transparent;
@@ -1948,6 +1957,19 @@ const handleSubmit = () => {
   background: #FF3B30;
 }
 
+.configure-model {
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #8a420d;
+  background: #fff6e7;
+  border: 1px solid #e9c78c;
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.configure-model:hover { background: #ffedce; }
+.hero-status-item.local .status-led { background: #497b98; }
 .hero-status-item.connected .status-led {
   background: #19C37D;
 }
@@ -1983,11 +2005,7 @@ const handleSubmit = () => {
 
 
 
-.decoration-square {
-  width: 16px;
-  height: 16px;
-  background: var(--orange);
-}
+
 
 .hero-right {
   flex: 0.8;
