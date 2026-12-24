@@ -368,7 +368,7 @@
         <div class="hero-right">
           <!-- Logo 区域 -->
           <div class="logo-container">
-            <img src="../assets/logo/fateloom-hero.png" alt="FateLoom / 织命录 Logo" class="hero-logo" />
+            <img src="../assets/logo/fateloom-hero.svg" alt="FateLoom / 织命录" class="hero-logo" />
           </div>
           
           <button class="scroll-down-btn" @click="scrollToBottom">

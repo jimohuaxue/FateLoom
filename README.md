@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="./static/image/fateloom-logo.png" alt="FateLoom / 织命录" width="720" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./static/image/fateloom-logo-dark.svg" />
+    <img src="./static/image/fateloom-logo.svg" alt="FateLoom / 织命录" width="560" />
+  </picture>
 </p>
 
 <h1 align="center">FateLoom / 织命录</h1>
@@ -104,14 +107,9 @@ world / character / outline materials
 
 ## Screens And Brand
 
-The repository ships with the FateLoom logo assets used by the README and frontend:
-
-```text
-static/image/fateloom-logo.png
-static/image/fateloom-logo.webp
-frontend/public/fateloom-icon.png
-frontend/src/assets/logo/fateloom-hero.png
-```
+- Bilingual logo: [light backgrounds](./static/image/fateloom-logo.svg) · [dark backgrounds](./static/image/fateloom-logo-dark.svg). Both wordmarks are outlined, so no fonts are required.
+- Standalone emblem: [light backgrounds](./frontend/src/assets/logo/fateloom-hero.svg) · [dark backgrounds](./frontend/src/assets/logo/fateloom-hero-dark.svg).
+- [App icon](./frontend/public/fateloom-icon.svg) · [Simplified favicon](./frontend/public/favicon.svg) for 16–48 px. PNG and ICO exports are included for desktop and mobile.
 
 ## Architecture
 

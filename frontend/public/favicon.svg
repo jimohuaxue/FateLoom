@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="FateLoom">
+<rect x="1" y="1" width="62" height="62" rx="14" fill="#0A1D3B" stroke="#DBB56F" stroke-width="2"/>
+<path fill="#F6CA78" d="M32 4C33.6 11.5 36.4 14.4 44 16C36.4 17.6 33.6 20.5 32 28C30.4 20.5 27.6 17.6 20 16C27.6 14.4 30.4 11.5 32 4Z"/>
+<path fill="#D0DCEB" d="M20 18C20 29 36 31 40 40L36 44C29 35 11 33 20 18Z"/>
+<path fill="#F6CA78" d="M44 18C53 33 35 35 28 44L24 40C28 31 44 29 44 18Z"/>
+<path fill="#FFFFFF" d="M7 33Q22 34 32 48Q42 34 57 33V41Q45 41 32 55Q19 41 7 41Z"/>
+<path fill="#F6CA78" d="M7 45Q19 45 30 57Q18 50 7 50ZM57 45Q45 45 34 57Q46 50 57 50Z"/>
+</svg>

@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="./static/image/fateloom-logo.png" alt="FateLoom / 织命录" width="720" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./static/image/fateloom-logo-dark.svg" />
+    <img src="./static/image/fateloom-logo.svg" alt="FateLoom / 织命录" width="560" />
+  </picture>
 </p>
 
 <h1 align="center">织命录 FateLoom</h1>
@@ -104,14 +107,9 @@
 
 ## Logo 与品牌资产
 
-仓库内已经包含 FateLoom 的 README 和前端品牌资产：
-
-```text
-static/image/fateloom-logo.png
-static/image/fateloom-logo.webp
-frontend/public/fateloom-icon.png
-frontend/src/assets/logo/fateloom-hero.png
-```
+- 中英文横版：[浅色背景](./static/image/fateloom-logo.svg) · [深色背景](./static/image/fateloom-logo-dark.svg)。文字已转为路径，无需安装字体。
+- 独立徽标：[浅色背景](./frontend/src/assets/logo/fateloom-hero.svg) · [深色背景](./frontend/src/assets/logo/fateloom-hero-dark.svg)。
+- [应用图标](./frontend/public/fateloom-icon.svg) · [简化图标](./frontend/public/favicon.svg)（16–48 px）。另提供 PNG、ICO 供桌面端和移动端使用。
 
 ## 项目架构
 
