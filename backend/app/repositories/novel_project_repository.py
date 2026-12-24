@@ -31,6 +31,9 @@ class NovelProjectRepository:
     def list(self, limit: int = 50) -> list[dict[str, Any]]:
         return NovelProjectManager.list_projects(limit=limit)
 
+    def search(self, query: str, offset: int, limit: int, *, library: bool = False) -> dict[str, Any]:
+        return NovelProjectManager.search_projects(query, offset, limit, library=library)
+
     def delete(self, project_id: str) -> bool:
         return NovelProjectManager.delete_project(project_id)
 

@@ -5,6 +5,9 @@ from datetime import datetime
 from .utils import *  # noqa: F403, F401
 from . import utils as _novel_utils
 from . import _compat_threading
+from ...utils.atomic_io import path_lock
+from .recovery import (chapter_path, complete_stage, draft_path, fail_stage, reopen_chapter, reserve_stage,
+                       settle_book, start_stage)
 from .schemas import (
     ChapterChatRequest,
     GenerateChapterRequest,
@@ -33,13 +36,10 @@ def generate_characters(project_id: str):
         data = model_to_payload(schema)
 
         task_manager = TaskManager()
-        task_id = task_manager.create_task(
-            task_type="character_generation",
-            metadata={"project_id": project_id, "graph_id": graph_id}
-        )
-
-        project['character_generation_task_id'] = task_id
-        project_repo.save(project)
+        project, task_id, existing = reserve_stage(project_id, 'characters')
+        if existing:
+            return jsonify({"success": True, "data": {"project_id": project_id,
+                            "task_id": task_id, "stage": existing, "reused": True}})
 
         current_locale = get_locale()
 
@@ -86,35 +86,22 @@ def generate_characters(project_id: str):
                     novel_context=project.get('world', {}).get('background', '')
                 )
 
-                project_update = project_repo.update_characters(project_id, characters)
-                project_repo.save({
-                    **project,
+                if not characters:
+                    raise ValueError(t('novel.recovery.emptyCharacters'))
+                complete_stage(project_id, 'characters', task_id, {
                     'characters': characters,
-                    'character_generation_task_id': None,
-                    'status': NovelProjectStatus.CHARACTERS_GENERATED.value
+                    'status': NovelProjectStatus.CHARACTERS_GENERATED.value,
+                }, result={
+                    "project_id": project_id,
+                    "characters_count": len(characters),
+                    "characters": characters
                 })
-
-                task_manager.complete_task(
-                    task_id,
-                    result={
-                        "project_id": project_id,
-                        "characters_count": len(characters),
-                        "characters": characters
-                    }
-                )
 
             except Exception as e:
                 logger.error(f"角色卡生成失败: {str(e)}")
-                task_manager.fail_task(task_id, str(e))
+                fail_stage(project_id, 'characters', task_id, e)
 
-                project_update = project_repo.get(project_id)
-                if project_update:
-                    project_update['character_generation_task_id'] = None
-                    project_update['status'] = NovelProjectStatus.FAILED.value
-                    project_repo.save(project_update)
-
-        thread = _compat_threading().Thread(target=run_generate, daemon=True)
-        thread.start()
+        start_stage(_compat_threading(), run_generate, project_id, 'characters', task_id)
 
         return jsonify({
             "success": True,
@@ -152,13 +139,10 @@ def generate_narrative_config(project_id: str):
         chapter_number = data.get('chapter_number', 1)
 
         task_manager = TaskManager()
-        task_id = task_manager.create_task(
-            task_type="narrative_config_generation",
-            metadata={"project_id": project_id}
-        )
-
-        project['narrative_config_task_id'] = task_id
-        project_repo.save(project)
+        project, task_id, existing = reserve_stage(project_id, 'config')
+        if existing:
+            return jsonify({"success": True, "data": {"project_id": project_id,
+                            "task_id": task_id, "stage": existing, "reused": True}})
 
         current_locale = get_locale()
 
@@ -190,37 +174,26 @@ def generate_narrative_config(project_id: str):
                     chapter_request=data.get('chapter_request')
                 )
 
-                # 保存叙事配置到项目
-                project['narrative_config'] = config_result.get('narrative_config', {})
-                project['chapter_plan'] = config_result.get('chapter_plan', {})
-                project['characters_config'] = config_result.get('characters_config', [])
-                project['narrative_config_task_id'] = None
-                project['status'] = NovelProjectStatus.CONFIG_GENERATED.value
-                project_repo.save(project)
-
-                task_manager.complete_task(
-                    task_id,
-                    result={
-                        "project_id": project_id,
-                        "narrative_config": config_result.get('narrative_config', {}),
-                        "chapter_plan": config_result.get('chapter_plan', {}),
-                        "characters_config": config_result.get('characters_config', []),
-                        "generated_at": config_result.get('generated_at', '')
-                    }
-                )
+                if not config_result.get('narrative_config'):
+                    raise ValueError(t('novel.recovery.emptyConfig'))
+                complete_stage(project_id, 'config', task_id, {
+                    'narrative_config': config_result['narrative_config'],
+                    'chapter_plan': config_result.get('chapter_plan', {}),
+                    'characters_config': config_result.get('characters_config', []),
+                    'status': NovelProjectStatus.CONFIG_GENERATED.value,
+                }, result={
+                    "project_id": project_id,
+                    "narrative_config": config_result.get('narrative_config', {}),
+                    "chapter_plan": config_result.get('chapter_plan', {}),
+                    "characters_config": config_result.get('characters_config', []),
+                    "generated_at": config_result.get('generated_at', '')
+                })
 
             except Exception as e:
                 logger.error(f"叙事配置生成失败: {str(e)}")
-                task_manager.fail_task(task_id, str(e))
+                fail_stage(project_id, 'config', task_id, e)
 
-                project_update = project_repo.get(project_id)
-                if project_update:
-                    project_update['narrative_config_task_id'] = None
-                    project_update['status'] = NovelProjectStatus.FAILED.value
-                    project_repo.save(project_update)
-
-        thread = _compat_threading().Thread(target=run_generate, daemon=True)
-        thread.start()
+        start_stage(_compat_threading(), run_generate, project_id, 'config', task_id)
 
         return jsonify({
             "success": True,
@@ -285,58 +258,6 @@ def _chapter_generation_response(project_id: str, chapter_id: str, chapter_numbe
     }
 
 
-def _reset_chapter_for_generation(chapter: dict, chapter_request: dict, task_id: str, *, is_regeneration: bool = False) -> dict:
-    """把章节记录重置为可重新生成状态；正文快照由调用方先保存。"""
-    preserved = {
-        "chapter_id": chapter.get("chapter_id"),
-        "project_id": chapter.get("project_id"),
-        "chapter_number": chapter.get("chapter_number"),
-        "created_at": chapter.get("created_at"),
-    }
-    chapter.update({
-        **preserved,
-        "status": ChapterStatus.CREATED.value,
-        "chapter_request": chapter_request,
-        "planning": None,
-        "chief_editor_output": None,
-        "character_outputs": [],
-        "conflict_output": None,
-        "worldview_check": None,
-        "foreshadowing_check": None,
-        "timeline_check": None,
-        "knowledge_permission_check": None,
-        "style_polish": None,
-        "character_arc_check": None,
-        "reader_experience_check": None,
-        "author_preference_learning": None,
-        "title": "",
-        "summary": "",
-        "scenes": [],
-        "draft_text": "",
-        "word_count": 0,
-        "new_information": [],
-        "character_state_changes": [],
-        "foreshadowing_changes": [],
-        "next_chapter_hook": "",
-        "narrative_state_update": None,
-        "narrative_state_confirmed": False,
-        "confirmed_narrative_state": None,
-        "narrative_state_checkpoint": None,
-        "narrative_state_writeback_status": None,
-        "narrative_state_rollback_source_checkpoint": None,
-        "narrative_state_rollback_checkpoint": None,
-        "progress": 0,
-        "progress_message": "",
-        "branches": None,
-        "error": None,
-        "generation_task_id": task_id,
-    })
-    if is_regeneration:
-        chapter["regenerated_at"] = datetime.now().isoformat()
-        chapter["regeneration_count"] = int(chapter.get("regeneration_count") or 0) + 1
-    return chapter
-
-
 def _start_chapter_generation_task(
     *,
     project: dict,
@@ -351,10 +272,15 @@ def _start_chapter_generation_task(
     chapter_id = chapter['chapter_id']
     chapter_number = int(chapter.get('chapter_number') or chapter_request.get('chapter_number') or 1)
 
-    project_repo.save({
-        **project,
-        'status': NovelProjectStatus.CHAPTER_GENERATING.value
-    })
+    from ...services.chapter_agent import ChiefEditorAgent
+
+    chapter_request = {
+        **chapter_request,
+        'chapter_number': chapter_number,
+        'narrative_config': project.get('narrative_config', {}),
+        'chapter_plan': project.get('chapter_plan', {}),
+        'characters_config': project.get('characters_config', []),
+    }
 
     task_manager = TaskManager()
     task_id = task_manager.create_task(
@@ -367,13 +293,19 @@ def _start_chapter_generation_task(
         }
     )
 
-    chapter['generation_task_id'] = task_id
-    chapter['status'] = ChapterStatus.CREATED.value
-    chapter_repo.save(chapter)
-
-    from ...services.chapter_agent import ChiefEditorAgent
-
     current_locale = get_locale()
+
+    def fail_generation(error):
+        # Keep the last saved manuscript, not an empty replacement. Only the
+        # owner of this attempt can release the generation lock.
+        with path_lock(chapter_path(chapter_id)):
+            current = chapter_repo.get(chapter_id)
+            if current and current.get('generation_task_id') == task_id:
+                current.update(status=ChapterStatus.FAILED.value, generation_task_id=None,
+                               error=str(error), progress=0, progress_message='')
+                chapter_repo.save(current)
+                settle_book(project_id, chapter_id)
+        task_manager.fail_task(task_id, str(error))
 
     def run_generation():
         set_locale(current_locale)
@@ -391,18 +323,6 @@ def _start_chapter_generation_task(
                 project_id=project_id,
                 chapter_request=chapter_request,
             )
-
-            # 将已生成的叙事配置写入当前章节上下文，确保章节生成阶段消费规划结果
-            current_chapter = chapter_repo.get(chapter_id)
-            if current_chapter:
-                current_chapter['chapter_request'] = {
-                    **current_chapter.get('chapter_request', {}),
-                    'chapter_number': chapter_number,
-                    'narrative_config': project.get('narrative_config', {}),
-                    'chapter_plan': project.get('chapter_plan', {}),
-                    'characters_config': project.get('characters_config', []),
-                }
-                chapter_repo.save(current_chapter)
 
             def progress_callback(stage, progress, message, **kwargs):
                 stage_weights = {
@@ -428,7 +348,7 @@ def _start_chapter_generation_task(
                 )
 
                 current_chapter = chapter_repo.get(chapter_id)
-                if current_chapter:
+                if current_chapter and current_chapter.get('generation_task_id') == task_id:
                     chapter_status_map = {
                         "planning": ChapterStatus.PLANNING.value,
                         "character_simulation": ChapterStatus.GENERATING.value,
@@ -447,6 +367,34 @@ def _start_chapter_generation_task(
                 progress_callback=progress_callback,
             )
 
+            if not (result.get('draft_text') or '').strip():
+                raise ValueError(t('novel.recovery.noChapters'))
+            with path_lock(chapter_path(chapter_id)):
+                owner = chapter_repo.get(chapter_id)
+                if not owner or owner.get('generation_task_id') != task_id:
+                    raise RuntimeError(t('novel.recovery.draftConflict'))
+                result.update(
+                    status=ChapterStatus.COMPLETED.value, progress=100, progress_message='章节生成完成',
+                    generation_task_id=None, chapter_request=chapter_request, error=None,
+                    word_count=len(result['draft_text']), narrative_state_confirmed=False,
+                    confirmed_narrative_state=None, narrative_state_checkpoint=None,
+                    narrative_state_writeback_status=None, narrative_state_rollback_source_checkpoint=None,
+                    narrative_state_rollback_checkpoint=None,
+                )
+                result.pop('generation_failure', None)
+                if is_regeneration:
+                    result.update(regenerated_at=datetime.now().isoformat(), branches=None,
+                                  regeneration_count=int(owner.get('regeneration_count') or 0) + 1)
+                chapter_repo.save(result)
+                try:
+                    settle_book(project_id, chapter_id)
+                except OSError as error:
+                    logger.warning('Manuscript saved but project index update failed: %s', error)
+                try:
+                    chapter_repo.save_structured_markdown(chapter_id, result)
+                except OSError as error:
+                    logger.warning('Manuscript saved but Markdown update failed: %s', error)
+
             if result.get('author_preference_learning'):
                 try:
                     project_repo.merge_author_preference_learning(
@@ -456,41 +404,6 @@ def _start_chapter_generation_task(
                     )
                 except Exception as pref_error:
                     logger.warning(f"作者偏好学习写入失败，已跳过: {pref_error}")
-
-            # 重生成只替换章节草案与建议写回，不自动确认项目叙事状态。
-            result['generation_task_id'] = task_id
-            result['narrative_state_confirmed'] = False
-            result['confirmed_narrative_state'] = None
-            result['narrative_state_checkpoint'] = None
-            result['narrative_state_writeback_status'] = None
-            if is_regeneration:
-                result['regenerated_at'] = datetime.now().isoformat()
-                result['regeneration_count'] = int(result.get('regeneration_count') or chapter.get('regeneration_count') or 0)
-
-            chapter_repo.save(result)
-            chapter_repo.save_structured_markdown(chapter_id, result)
-
-            project_update = project_repo.get(project_id)
-            if project_update:
-                chapters = project_update.get('chapters', [])
-                if chapter_id not in chapters:
-                    chapters.append(chapter_id)
-                project_update['chapters'] = chapters
-                project_update['status'] = NovelProjectStatus.READY.value
-                project_repo.save(project_update)
-
-            final_chapter = chapter_repo.get(chapter_id)
-            if final_chapter:
-                final_chapter['status'] = ChapterStatus.COMPLETED.value
-                final_chapter['progress'] = 100
-                final_chapter['progress_message'] = '章节生成完成'
-                final_chapter['generation_task_id'] = None
-                final_chapter['narrative_state_confirmed'] = False
-                final_chapter['confirmed_narrative_state'] = None
-                final_chapter['narrative_state_checkpoint'] = None
-                final_chapter['narrative_state_writeback_status'] = None
-                chapter_repo.save(final_chapter)
-                chapter_repo.save_structured_markdown(chapter_id, final_chapter)
 
             task_manager.complete_task(
                 task_id,
@@ -505,28 +418,26 @@ def _start_chapter_generation_task(
         except Exception as e:
             logger.error(f"章节生成失败: {str(e)}")
             logger.error(traceback.format_exc())
-            task_manager.fail_task(task_id, str(e))
-
-            failed_chapter = chapter_repo.get(chapter_id) or chapter
-            if failed_chapter is not None:
-                failed_chapter['status'] = ChapterStatus.FAILED.value
-                failed_chapter['generation_task_id'] = None
-                failed_chapter['error'] = str(e)
-                chapter_repo.save(failed_chapter)
-
-            project_update = project_repo.get(project_id)
-            if project_update:
-                project_update['status'] = NovelProjectStatus.READY.value
-                project_repo.save(project_update)
+            fail_generation(e)
         finally:
             task_manager.mark_task_inactive(task_id)
 
-    thread = _compat_threading().Thread(target=run_generation, daemon=True)
     task_manager.mark_task_active(task_id)
     try:
-        thread.start()
-    except Exception:
+        chapter.update(generation_task_id=task_id, status=ChapterStatus.CREATED.value,
+                       progress=0, progress_message='', error=None)
+        chapter.pop('generation_failure', None)
+        chapter_repo.save(chapter)
+        with path_lock(NovelProjectManager._get_project_meta_path(project_id)):
+            current = project_repo.get(project_id)
+            if not current:
+                raise ValueError(t('novel.recovery.noMatch'))
+            current['status'] = NovelProjectStatus.CHAPTER_GENERATING.value
+            project_repo.save(current)
+        _compat_threading().Thread(target=run_generation, daemon=True).start()
+    except Exception as error:
         task_manager.mark_task_inactive(task_id)
+        fail_generation(error)
         raise
     return task_id, chapter
 
@@ -597,10 +508,18 @@ def generate_chapter():
 @novel_bp.route('/chapter/<chapter_id>/regenerate', methods=['POST'])
 def regenerate_chapter(chapter_id: str):
     """原地重新生成章节：保留 chapter_id 和章节号，先快照当前正文，再重跑生成。"""
+    with path_lock(chapter_path(chapter_id)):
+        return _regenerate_locked(chapter_id)
+
+
+def _regenerate_locked(chapter_id):
     try:
-        chapter = chapter_repo.get(chapter_id)
+        chapter = reopen_chapter(chapter_id)
         if not chapter:
             return jsonify({"success": False, "error": f"章节 {chapter_id} 不存在"}), 404
+
+        if draft_path(chapter_id).exists():
+            return jsonify(success=False, error=t('novel.recovery.draftConflict')), 409
 
         if chapter.get('generation_task_id'):
             return jsonify({
@@ -644,8 +563,6 @@ def regenerate_chapter(chapter_id: str):
         if chapter.get('draft_text') or chapter.get('title') or chapter.get('summary'):
             chapter_repo.save_version(chapter_id, reason=raw_data.get('version_reason') or 'before chapter regeneration')
 
-        chapter = _reset_chapter_for_generation(chapter, chapter_request, task_id="", is_regeneration=True)
-        chapter_repo.save(chapter)
         task_id, chapter = _start_chapter_generation_task(
             project=project,
             chapter=chapter,

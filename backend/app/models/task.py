@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 from ..config import Config
 from ..utils.locale import t
+from ..utils.atomic_io import atomic_write_json
 
 
 class TaskStatus(str, Enum):
@@ -71,12 +72,14 @@ class TaskManager:
         if cls._instance is None:
             with cls._lock:
                 if cls._instance is None:
-                    cls._instance = super().__new__(cls)
-                    cls._instance._tasks: Dict[str, Task] = {}
-                    cls._instance._active_task_ids: set[str] = set()
-                    cls._instance._task_lock = threading.Lock()
+                    instance = super().__new__(cls)
+                    instance._tasks: Dict[str, Task] = {}
+                    instance._active_task_ids: set[str] = set()
+                    instance._task_lock = threading.Lock()
                     os.makedirs(cls.TASKS_DIR, exist_ok=True)
-                    cls._instance._load_persisted_tasks()
+                    instance._load_persisted_tasks()
+                    # Readers must not see the singleton half way through reload.
+                    cls._instance = instance
         return cls._instance
 
     def _task_path(self, task_id: str) -> str:
@@ -84,8 +87,7 @@ class TaskManager:
 
     def _persist_task(self, task: Task):
         os.makedirs(self.TASKS_DIR, exist_ok=True)
-        with open(self._task_path(task.task_id), 'w', encoding='utf-8') as f:
-            json.dump(task.to_dict(), f, ensure_ascii=False, indent=2)
+        atomic_write_json(self._task_path(task.task_id), task.to_dict())
 
     def _load_persisted_tasks(self):
         if not os.path.exists(self.TASKS_DIR):
@@ -110,10 +112,13 @@ class TaskManager:
                     progress_detail=data.get('progress_detail', {}),
                 )
                 should_persist = False
-                if task.status == TaskStatus.PROCESSING:
+                if task.status in (TaskStatus.PENDING, TaskStatus.PROCESSING):
+                    # Workers run in this process. No queue survives a restart.
                     task.status = TaskStatus.FAILED
                     task.error = task.error or 'Task was interrupted by backend restart'
-                    task.message = task.message or 'Task interrupted'
+                    task.message = 'Task interrupted'
+                    task.updated_at = datetime.now()
+                    task.progress_detail = {}
                     should_persist = True
                 self._tasks[task.task_id] = task
                 if should_persist:

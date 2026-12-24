@@ -616,14 +616,19 @@
                 </button>
               </div>
 
+              <label class="library-search">
+                <input type="search" v-model="bookSearch" :aria-label="t('novel.recovery.search')" :placeholder="t('novel.recovery.search')" @input="searchLibrary" @keyup.enter="loadNovelHistory(true)" />
+                <small>{{ t('novel.recovery.lastEdited') }} · {{ bookTotal }}</small>
+              </label>
+              <p v-if="unreadable" class="library-warning" role="status">{{ t('novel.recovery.damaged', {n:unreadable}) }}</p>
               <div v-if="novelHistoryError" class="history-error">{{ novelHistoryError }}</div>
-              <div v-else-if="novelHistoryLoading" class="history-loading">
+              <div v-else-if="novelHistoryLoading && !novelHistoryProjects.length" class="history-loading">
                 <span class="loading-dot"></span>
                 {{ $t('common.loading') }}
               </div>
               <div v-else-if="!novelHistoryProjects.length" class="history-empty">
                 <div class="history-empty-icon">◇</div>
-                <div>{{ getNovelText('noHistoryProjects', '暂无历史小说项目') }}</div>
+                <div>{{ bookSearch ? t('novel.recovery.noMatch') : getNovelText('noHistoryProjects', '暂无历史小说项目') }}</div>
               </div>
               <div v-else class="novel-history-list">
                 <div
@@ -641,8 +646,8 @@
                       <span>{{ getNovelText('chaptersCount', '章节数') }}: {{ getProjectChapterCount(project) }}</span>
                       <span>{{ getNovelText('updatedAt', '更新') }}: {{ formatHistoryDate(project.updated_at || project.created_at) }}</span>
                     </div>
-                    <p v-if="project.hook || project.theme" class="novel-history-desc">
-                      {{ project.hook || project.theme }}
+                    <p v-if="project.core_hook || project.hook || project.theme" class="novel-history-desc">
+                      {{ project.core_hook || project.hook || project.theme }}
                     </p>
                   </div>
                   <div class="novel-history-actions">
@@ -661,6 +666,7 @@
                     </button>
                   </div>
                 </div>
+                <button v-if="libraryMore" class="history-refresh-btn" :disabled="novelHistoryLoading" @click="loadNovelHistory(true, true)">{{ t('novel.recovery.more') }}</button>
               </div>
             </div>
 
@@ -676,7 +682,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import HistoryDatabase from '../components/HistoryDatabase.vue'
@@ -981,20 +987,39 @@ const switchMode = (nextMode) => {
   }
 }
 
-const loadNovelHistory = async (force = false) => {
-  if (novelHistoryLoading.value) return
+const bookSearch = ref('')
+const libraryMore = ref(false)
+const bookTotal = ref(0)
+const unreadable = ref(0)
+let searchTimer
+let queryVersion = 0
+function searchLibrary() {
+  queryVersion++
+  libraryMore.value = false
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => loadNovelHistory(true), 230)
+}
+onUnmounted(() => { clearTimeout(searchTimer); queryVersion++ })
+const loadNovelHistory = async (force = false, more = false) => {
+  clearTimeout(searchTimer)
   if (novelHistoryLoaded.value && !force) return
-
+  const version = ++queryVersion
   novelHistoryLoading.value = true
   novelHistoryError.value = ''
   try {
-    const res = await listNovelProjects({ limit: 50 })
-    novelHistoryProjects.value = Array.isArray(res?.data) ? res.data : []
+    const offset = more ? novelHistoryProjects.value.length : 0
+    const res = await listNovelProjects({limit: 20, offset, q:bookSearch.value.trim(), summary:1})
+    if (version !== queryVersion) return
+    const pages = more ? [...novelHistoryProjects.value, ...res.data] : res.data
+    novelHistoryProjects.value = [...new Map(pages.map(p => [p.project_id, p])).values()]
+    bookTotal.value = res.total ?? pages.length
+    unreadable.value = res.unreadable || 0
+    libraryMore.value = !!res.has_more
     novelHistoryLoaded.value = true
   } catch (err) {
-    novelHistoryError.value = err?.message || getNovelText('loadHistoryFailed', '加载历史项目失败')
+    if (version === queryVersion) novelHistoryError.value = err?.message || t('common.error')
   } finally {
-    novelHistoryLoading.value = false
+    if (version === queryVersion) novelHistoryLoading.value = false
   }
 }
 
@@ -1037,7 +1062,7 @@ const setUploadFeedback = (message, type = 'info') => {
 const continueNovelProject = (project) => {
   if (!project?.project_id) return
   router.push({
-    name: hasNarrativeConfig(project) ? 'NovelChapter' : 'NovelProcess',
+    name: (project.can_continue ?? hasNarrativeConfig(project)) ? 'NovelChapter' : 'NovelProcess',
     params: { projectId: project.project_id }
   })
 }
@@ -1068,8 +1093,7 @@ const doDeleteNovelHistoryProject = async (project) => {
   novelHistoryError.value = ''
   try {
     await deleteNovelProject(project.project_id)
-    novelHistoryProjects.value = novelHistoryProjects.value.filter(item => item.project_id !== project.project_id)
-    novelHistoryLoaded.value = true
+    await loadNovelHistory(true)
   } catch (err) {
     novelHistoryError.value = err?.message || getNovelText('deleteHistoryFailed', '删除历史项目失败')
   } finally {
@@ -1257,6 +1281,11 @@ const handleSubmit = () => {
 </script>
 
 <style scoped>
+.library-search { display:flex; align-items:center; gap:10px; margin-bottom:14px; }
+.library-search input { min-width:0; flex:1; padding:10px 12px; color:#202124; background:white; border:1px solid #c8ccd0; border-radius:7px; font:inherit; font-size:14px; }
+.library-search small { white-space:nowrap; color:inherit; }
+.library-warning { font-size:13px; line-height:1.6; padding:10px; background:#fff5df; color:#734515; }
+
 /* 全局变量与重置 */
 :root {
   --black: #000000;

@@ -15,6 +15,7 @@ import uuid
 import shutil
 import re
 import difflib
+from functools import lru_cache
 from datetime import datetime
 from typing import Dict, Any, List, Optional
 from enum import Enum
@@ -279,6 +280,34 @@ class ChapterManager:
 
         with open(meta_path, 'r', encoding='utf-8') as f:
             return json.load(f)
+
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _library_entry(path, mtime_ns, size, inode):
+        # Atomic replacement changes the file identity. Cache only metadata,
+        # never the manuscript or agent output, between library searches.
+        with open(path, encoding='utf-8') as stream:
+            item = json.load(stream)
+        if not isinstance(item, dict):
+            return None, ''
+        return item.get('project_id'), str(item.get('updated_at') or '')
+
+    @classmethod
+    def library_stats(cls):
+        cls._ensure_chapters_dir()
+        stats = {}
+        for chapter_id in os.listdir(cls.CHAPTERS_DIR):
+            path = os.path.join(cls._get_chapter_dir(chapter_id), 'chapter.json')
+            try:
+                stat = os.stat(path)
+                pid, timestamp = cls._library_entry(path, stat.st_mtime_ns, stat.st_size, stat.st_ino)
+            except (OSError, ValueError):
+                continue
+            if not isinstance(pid, str):
+                continue
+            count, last = stats.get(pid, (0, ''))
+            stats[pid] = count + 1, max(last, timestamp)
+        return stats
 
     @classmethod
     def list_chapters(cls, project_id: str) -> List[Dict[str, Any]]:

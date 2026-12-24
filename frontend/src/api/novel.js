@@ -1,4 +1,6 @@
-import service, { requestWithRetry } from './index'
+import service from './index'
+
+// A lost response does not mean a model job failed to start. Only retry reads.
 
 /**
  * 创建小说项目
@@ -89,7 +91,7 @@ export const updateNarrativeState = (projectId, data) => {
  * @param {Object} data
  */
 export const generateCharacters = (projectId, data = {}) => {
-  return requestWithRetry(() => service.post(`/api/novel/project/${projectId}/characters/generate`, data), 3, 1000)
+  return service.post(`/api/novel/project/${projectId}/characters/generate`, data)
 }
 
 /**
@@ -98,7 +100,7 @@ export const generateCharacters = (projectId, data = {}) => {
  * @param {Object} data
  */
 export const generateNarrativeConfig = (projectId, data = {}) => {
-  return requestWithRetry(() => service.post(`/api/novel/project/${projectId}/narrative-config/generate`, data), 3, 1000)
+  return service.post(`/api/novel/project/${projectId}/narrative-config/generate`, data)
 }
 
 /**
@@ -114,7 +116,7 @@ export const getNarrativeConfig = (projectId) => {
  * @param {Object} data
  */
 export const generateChapter = (data) => {
-  return requestWithRetry(() => service.post('/api/novel/chapter/generate', data), 3, 1000)
+  return service.post('/api/novel/chapter/generate', data)
 }
 
 /**
@@ -123,7 +125,7 @@ export const generateChapter = (data) => {
  * @param {Object} data
  */
 export const regenerateChapter = (chapterId, data = {}) => {
-  return requestWithRetry(() => service.post(`/api/novel/chapter/${chapterId}/regenerate`, data), 3, 1000)
+  return service.post(`/api/novel/chapter/${chapterId}/regenerate`, data)
 }
 
 /**
@@ -139,6 +141,10 @@ export const getChapter = (chapterId) => {
  * @param {string} chapterId
  * @param {Object} data
  */
+export const getRecoveryDraft = id => service.get(`/api/novel/chapter/${id}/draft`)
+export const putRecoveryDraft = (id, data) => service.put(`/api/novel/chapter/${id}/draft`, data, {timeout: 15000})
+export const deleteRecoveryDraft = (id, saved_at) => service.delete(`/api/novel/chapter/${id}/draft`, {data: {saved_at}, timeout: 15000})
+
 export const updateChapter = (chapterId, data) => {
   return service.put(`/api/novel/chapter/${chapterId}`, data)
 }
@@ -250,7 +256,7 @@ export const downloadChapter = (chapterId) => {
  * @param {Object} data
  */
 export const chatWithChapterAgent = (data) => {
-  return requestWithRetry(() => service.post('/api/novel/chapter/chat', data), 3, 1000)
+  return service.post('/api/novel/chapter/chat', data)
 }
 
 /**
@@ -258,7 +264,7 @@ export const chatWithChapterAgent = (data) => {
  * @param {Object} data
  */
 export const simulateBranch = (data) => {
-  return requestWithRetry(() => service.post('/api/novel/simulate', data), 3, 1000)
+  return service.post('/api/novel/simulate', data)
 }
 /**
  * 项目级 checkpoint 总览
@@ -483,3 +489,8 @@ export const getStyleHistory = (projectId, versionId) => {
 export const rollbackStyleHistory = (projectId, versionId, data = {}) => {
   return service.post(`/api/novel/project/${projectId}/style/history/${versionId}/rollback`, data)
 }
+
+
+export const getManuscript = (id, format) => service.get(`/api/novel/project/${id}/manuscript`, {
+  responseType: 'blob', params: {format}
+})

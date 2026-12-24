@@ -63,14 +63,25 @@
             <!-- Chapter Header -->
               <div class="review-header-block">
                 <div class="review-meta">
-                  <span class="review-tag">{{ $t('novel.chapter.completed') }}</span>
+                  <span class="review-tag">{{ statusText }}</span>
                   <span v-if="chapterData.narrative_state_confirmed" class="review-tag" style="background:#1976D2">Confirmed</span>
                   <span class="review-id">Chapter #{{ chapterData.chapter_number }}</span>
                 </div>
-              <input v-model="editableTitle" class="review-title-input" :placeholder="$t('novel.step4.chapterReview')" />
-              <textarea v-model="editableSummary" class="review-summary-input" :placeholder="$t('novel.step4.chapterSummary')"></textarea>
+              <div v-if="recovery" class="recovery-note" role="status">
+                <strong>{{ t('novel.recovery.draftFound') }}</strong>
+                <span>{{ new Date(recovery.saved_at).toLocaleString() }} · {{ recovery.title }}</span>
+                <p v-if="recovery.base_updated_at !== chapterData.updated_at">{{ t('novel.recovery.baseChanged') }}</p>
+                <p class="recovery-preview">{{ recovery.draft_text.slice(0,140) }}</p>
+                <div class="review-actions inline-actions">
+                  <button class="btn-secondary restore-draft" :disabled="savingChapter || regeneratingChapter" @click="restoreDraft">{{ t('novel.recovery.recover') }}</button>
+                  <button class="danger-btn discard-draft" :disabled="savingChapter || regeneratingChapter" @click="confirmDiscard">{{ t('novel.recovery.discard') }}</button>
+                </div>
+              </div>
+              <p v-if="chapterData.status === 'failed'" class="diff-error">{{ t('novel.recovery.chapterFailed') }}</p>
+              <input v-model="editableTitle" :disabled="editorLocked" @input="onEdit" class="review-title-input" :placeholder="$t('novel.step4.chapterReview')" />
+              <textarea v-model="editableSummary" :disabled="editorLocked" @input="onEdit" class="review-summary-input" :placeholder="$t('novel.step4.chapterSummary')"></textarea>
               <div class="review-stats">
-                <span class="stat-item">{{ $t('novel.chapter.wordCount') }}: {{ chapterData.word_count || '-' }}</span>
+                <span class="stat-item">{{ $t('novel.chapter.wordCount') }}: {{ chapterData.word_count ?? 0 }}</span>
                 <span class="stat-divider">|</span>
                 <span class="stat-item">{{ $t('novel.chapter.sceneCount') }}: {{ chapterData.scenes?.length || '-' }}</span>
                 <span class="stat-divider">|</span>
@@ -83,13 +94,18 @@
             <!-- Draft Text Section -->
             <div class="review-section">
               <h2 class="section-heading">{{ $t('novel.step4.draftText') }}</h2>
-              <textarea v-model="editableDraftText" class="draft-editor"></textarea>
+              <div class="draft-strip" aria-live="polite">
+                <span>{{ t('novel.recovery.wordCount', { n: Array.from(editableDraftText).length }) }}</span>
+                <span class="draft-status" :class="{ warning: draftError }">{{ draftError || draftStatus }}</span>
+              </div>
+              <textarea v-model="editableDraftText" :disabled="editorLocked" @input="onEdit" class="draft-editor"></textarea>
               <div class="review-actions inline-actions">
-                <button class="btn-secondary" @click="saveChapterEdits" :disabled="savingChapter || regeneratingChapter">{{ savingChapter ? '...' : $t('novel.step4.editChapter') }}</button>
-                <button class="danger-btn" @click="regenerateCurrentChapter" :disabled="regeneratingChapter || chapterData?.generation_task_id">
+                <button class="btn-secondary save-manuscript" @click="saveChapterEdits" :disabled="editorLocked || !dirty">{{ savingChapter ? '...' : t('novel.recovery.save') }}</button>
+                <button class="danger-btn" @click="regenerateCurrentChapter" :disabled="mustSave || regeneratingChapter || chapterData?.generation_task_id">
                   {{ regeneratingChapter ? $t('novel.step4.regeneratingChapter') : $t('novel.step4.regenerateChapter') }}
                 </button>
               </div>
+              <p v-if="dirty || recovery" class="writeback-desc">{{ t('novel.recovery.draftHelp') }}</p>
               <div v-if="regeneratingChapter" class="regenerate-progress">
                 <div class="regenerate-progress-head">
                   <span>{{ regenerateProgressMessage || $t('novel.step4.regeneratingChapter') }}</span>
@@ -144,7 +160,7 @@
               <div v-if="versionDiff || selectedVersionId" class="diff-viewer version-diff-viewer">
                 <div class="diff-header">
                   <span>{{ selectedVersionId || $t('novel.step4.chapterVersionDiff') }}</span>
-                  <button class="danger-btn tiny-btn" @click="restoreSelectedVersion" :disabled="restoringVersion || !selectedVersionId">
+                  <button class="danger-btn tiny-btn" @click="restoreSelectedVersion" :disabled="mustSave || regeneratingChapter || restoringVersion || !selectedVersionId">
                     {{ restoringVersion ? '...' : $t('novel.step4.restoreChapterVersion') }}
                   </button>
                 </div>
@@ -220,7 +236,7 @@
                 <button 
                   class="btn-primary" 
                   @click="confirmWriteBack"
-                  :disabled="confirming"
+                  :disabled="mustSave || regeneratingChapter || confirming"
                 >
                   {{ confirming ? '...' : $t('novel.chapter.confirmState') }}
                 </button>
@@ -247,7 +263,7 @@
                     <button class="btn-secondary tiny-btn" @click="loadCheckpointDiff" :disabled="diffLoading || rollingBack">
                       {{ diffLoading ? '...' : $t('novel.step4.refreshDiff') }}
                     </button>
-                    <button class="danger-btn tiny-btn" @click="rollbackState" :disabled="rollingBack || !canRollback">
+                    <button class="danger-btn tiny-btn" @click="rollbackState" :disabled="mustSave || regeneratingChapter || rollingBack || !canRollback">
                       {{ rollingBack ? '...' : $t('novel.step4.rollbackState') }}
                     </button>
                   </div>
@@ -350,7 +366,7 @@
               <button class="btn-secondary" @click="goToCheckpointOverview">
                 {{ $t('novel.step4.checkpointOverview') }}
               </button>
-              <button class="danger-btn" @click="regenerateCurrentChapter" :disabled="regeneratingChapter || chapterData?.generation_task_id">
+              <button class="danger-btn" @click="regenerateCurrentChapter" :disabled="mustSave || regeneratingChapter || chapterData?.generation_task_id">
                 {{ regeneratingChapter ? $t('novel.step4.regeneratingChapter') : $t('novel.step4.regenerateChapter') }}
               </button>
               <button class="btn-primary" @click="goToInteraction">
@@ -382,7 +398,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import GraphPanel from '../components/GraphPanel.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
@@ -397,7 +413,7 @@ import {
   getChapterCheckpointDiff,
   getChapterCheckpointDiffById,
   rollbackNarrativeState,
-  updateChapter,
+  updateChapter, getRecoveryDraft, putRecoveryDraft, deleteRecoveryDraft,
   listChapterVersions,
   getChapterVersionDiff,
   restoreChapterVersion,
@@ -507,6 +523,7 @@ const checkCards = computed(() => {
 
 const statusClass = computed(() => {
   if (confirming.value || regeneratingChapter.value) return 'processing'
+  if (chapterData.value?.status === 'failed') return 'error'
   if (chapterData.value) return 'completed'
   if (error.value) return 'error'
   return 'processing'
@@ -515,6 +532,7 @@ const statusClass = computed(() => {
 const statusText = computed(() => {
   if (regeneratingChapter.value) return regenerateProgressMessage.value || t('novel.step4.regeneratingChapter')
   if (confirming.value) return t('common.processing')
+  if (chapterData.value?.status === 'failed') return t('common.failed')
   if (chapterData.value) return t('novel.chapter.completed')
   if (error.value) return t('common.error')
   return t('common.loading')
@@ -548,7 +566,7 @@ const loadData = async () => {
     if (projRes.success) {
       projectData.value = projRes.data
       if (projRes.data.graph_id) {
-        await loadGraph(projRes.data.graph_id)
+        await loadGraph(projRes.data.graph_id).catch(() => {})
       }
     } else {
       error.value = projRes.error || 'Failed to load project'
@@ -559,6 +577,21 @@ const loadData = async () => {
     const chapRes = await getChapter(currentChapterId.value)
     if (chapRes.success) {
       chapterData.value = chapRes.data
+      savedAt = null
+      dirty.value = false
+      recovery.value = null
+      draftError.value = ''
+      draftStatus.value = ''
+      try {
+        recovery.value = (await getRecoveryDraft(currentChapterId.value)).data
+      } catch {
+        draftError.value = t('novel.recovery.draftUnreadable')
+      }
+      if (chapRes.data.generation_task_id && !regeneratingChapter.value) {
+        regeneratingChapter.value = true
+        regenerateTaskId.value = chapRes.data.generation_task_id
+        pollRegenerationProgress()
+      }
       editableTitle.value = chapRes.data?.title || ''
       editableSummary.value = chapRes.data?.summary || ''
       editableDraftText.value = chapRes.data?.draft_text || chapRes.data?.draft || ''
@@ -1004,25 +1037,125 @@ const confirmWriteBack = async () => {
   }
 }
 
-const saveChapterEdits = async () => {
-  savingChapter.value = true
+const recovery = ref(null)
+const draftStatus = ref('')
+const draftError = ref('')
+const dirty = ref(false)
+const editorLocked = computed(() => Boolean(recovery.value || savingChapter.value || regeneratingChapter.value ||
+  chapterData.value?.generation_task_id || confirming.value || restoringVersion.value || rollingBack.value))
+const mustSave = computed(() => Boolean(dirty.value || recovery.value || savingChapter.value))
+let editRevision = 0
+let syncedRevision = 0
+let savedAt = null
+let draftTimer
+let pendingSave = null
+const readEdits = () => ({title: editableTitle.value, summary: editableSummary.value,
+  draft_text: editableDraftText.value, base_updated_at: chapterData.value.updated_at})
+
+function onEdit() {
+  editRevision++
+  dirty.value = true
+  draftStatus.value = t('novel.recovery.waiting')
+  clearTimeout(draftTimer)
+  draftTimer = setTimeout(flushDraft, 600)
+}
+
+async function flushDraft() {
+  // Navigation and the debounce timer may await the same request. Only an
+  // acknowledgement for the latest edit lets the router unmount the editor.
+  while (dirty.value && editRevision !== syncedRevision) {
+    clearTimeout(draftTimer)
+    if (editorLocked.value) return false
+    if (!pendingSave) pendingSave = saveDraftRevision().finally(() => { pendingSave = null })
+    if (!await pendingSave) return false
+  }
+  return !savingChapter.value
+}
+
+async function saveDraftRevision() {
+  const revision = editRevision
+  draftStatus.value = t('novel.recovery.saving')
+  const body = {...readEdits(), saved_at: savedAt}
   try {
-    const res = await updateChapter(currentChapterId.value, {
-      title: editableTitle.value,
-      summary: editableSummary.value,
-      draft_text: editableDraftText.value,
-    })
-    if (!res.success) {
-      error.value = res.error || 'Failed to save chapter edits'
-    } else {
-      await loadData()
-    }
+    const { data } = await putRecoveryDraft(currentChapterId.value, body)
+    savedAt = data.saved_at
+    syncedRevision = revision
+    draftError.value = ''
+    if (revision === editRevision) draftStatus.value = t('novel.recovery.saved')
+    return true
   } catch (e) {
-    error.value = e.message || 'Failed to save chapter edits'
-  } finally {
-    savingChapter.value = false
+    draftError.value = e.status === 409 ? t('novel.recovery.draftConflict') : t('novel.recovery.saveFailed')
+    return false
   }
 }
+
+function restoreDraft() {
+  const draft = recovery.value
+  editableTitle.value = draft.title
+  editableSummary.value = draft.summary
+  editableDraftText.value = draft.draft_text
+  savedAt = draft.saved_at
+  recovery.value = null
+  dirty.value = true
+  draftStatus.value = t('novel.recovery.saved')
+}
+function confirmDiscard() {
+  confirmDialog.value = {open:true, title:t('novel.recovery.discard'), message:t('novel.recovery.discardConfirm'),
+    confirmText:t('novel.recovery.discard'), onConfirm:async () => {
+      if (!recovery.value) return
+      savingChapter.value = true
+      try {
+        await deleteRecoveryDraft(currentChapterId.value, recovery.value.saved_at)
+        recovery.value = null
+        draftError.value = ''
+      } catch (e) { draftError.value = e.message || t('novel.recovery.saveFailed') }
+      finally { savingChapter.value = false }
+    }}
+}
+async function saveChapterEdits() {
+  if (editorLocked.value || !dirty.value) return
+  clearTimeout(draftTimer)
+  savingChapter.value = true
+  try {
+    if (pendingSave) await pendingSave
+    const res = await updateChapter(currentChapterId.value, {...readEdits(), draft_saved_at: savedAt})
+    chapterData.value = res.data
+    dirty.value = false
+    savedAt = null
+    syncedRevision = editRevision
+    draftStatus.value = t('novel.recovery.savedFinal')
+    draftError.value = ''
+    await loadChapterVersions()
+  } catch (e) {
+    draftError.value = e.status === 409 ? t('novel.recovery.draftConflict') : t('novel.recovery.saveFailed')
+  } finally { savingChapter.value = false }
+}
+function guardClose(event) {
+  if (editRevision !== syncedRevision && dirty.value) {
+    event.preventDefault()
+    event.returnValue = true
+  }
+}
+function shortcut(event) {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault()
+    saveChapterEdits()
+  }
+}
+onBeforeRouteLeave(async () => {
+  if (savingChapter.value) return false
+  if (!dirty.value || await flushDraft()) return true
+  if (savingChapter.value) return false
+  return window.confirm(t('novel.recovery.notSaved'))
+})
+onBeforeRouteUpdate(async to => {
+  if (savingChapter.value || (dirty.value && !await flushDraft())) return false
+  clearInterval(regenerateTimer)
+  regeneratingChapter.value = false
+  currentProjectId.value = to.params.projectId
+  currentChapterId.value = to.params.chapterId
+  await loadData()
+})
 
 const updateNarrativeField = (path, value) => {
   if (!editableNarrativeState.value) return
@@ -1063,15 +1196,28 @@ const goToInteraction = () => {
 }
 
 onMounted(() => {
+  window.addEventListener('beforeunload', guardClose)
+  window.addEventListener('keydown', shortcut)
   loadData()
 })
 
 onUnmounted(() => {
+  clearTimeout(draftTimer)
+  window.removeEventListener('beforeunload', guardClose)
+  window.removeEventListener('keydown', shortcut)
   if (regenerateTimer) clearInterval(regenerateTimer)
 })
 </script>
 
 <style scoped>
+.draft-strip { display:flex; justify-content:space-between; align-items:center; gap:12px; font-size:13px; color:#535e6d; margin-bottom:10px; }
+.draft-status { color:#18754b; text-align:right; }
+.draft-status.warning { color:#a03618; }
+.recovery-note { padding:14px 16px; display:grid; gap:8px; line-height:1.55; margin:0 0 15px; color:#61410d; background:#fff9ea; border:1px solid #eed5a5; border-radius:10px; overflow-wrap:anywhere; font-size:14px; }
+.recovery-preview { color:#4e5361; white-space:pre-wrap; }
+.recovery-note .review-actions { margin-top:4px; }
+.recovery-note .discard-draft { padding: 9px 14px; }
+
 .main-view {
   height: 100vh;
   display: flex;

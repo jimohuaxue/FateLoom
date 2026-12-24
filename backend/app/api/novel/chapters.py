@@ -1,12 +1,16 @@
 """小说引擎 API 路由分片。"""
 
 from datetime import datetime
+from functools import wraps
+from ...utils.atomic_io import path_lock
+from .recovery import chapter_path, draft_path, reopen_chapter
 
 from .utils import *  # noqa: F403, F401
 from . import utils as _novel_utils
 from .schemas import (
     ChapterRollbackStateRequest,
     ChapterUpdateRequest,
+    RecoveryDraftRequest,
     ConfirmNarrativeStateRequest,
     model_to_payload,
     parse_json_payload,
@@ -65,7 +69,7 @@ def _chapter_generation_blocker(chapter: dict) -> dict | None:
 def get_chapter(chapter_id: str):
     """获取章节详情"""
     try:
-        chapter = chapter_repo.get(chapter_id)
+        chapter = reopen_chapter(chapter_id)
 
         if not chapter:
             return jsonify({"success": False, "error": f"章节 {chapter_id} 不存在"}), 404
@@ -80,47 +84,98 @@ def get_chapter(chapter_id: str):
         return jsonify({"success": False, "error": str(e)}), 500
 
 
-@novel_bp.route('/chapter/<chapter_id>', methods=['PUT'])
-def update_chapter(chapter_id: str):
-    """更新章节内容（作者修改后保存）"""
-    try:
-        schema, error = parse_json_payload(ChapterUpdateRequest, request.get_json(silent=True) or {})
+def _read_draft(chapter_id):
+    path = draft_path(chapter_id)
+    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else None
+
+
+def _conflict(key='draftConflict'):
+    return jsonify(success=False, error=t('novel.recovery.' + key)), 409
+
+
+def _require_idle_chapter(operation):
+    @wraps(operation)
+    def checked(chapter_id, **kwargs):
+        with path_lock(chapter_path(chapter_id)):
+            chapter = reopen_chapter(chapter_id)
+            if chapter and chapter.get('generation_task_id'):
+                return _conflict('busy')
+            if chapter and draft_path(chapter_id).exists():
+                return _conflict()
+            return operation(chapter_id, **kwargs)
+    return checked
+
+
+@novel_bp.route('/chapter/<chapter_id>/draft', methods=['GET', 'PUT', 'DELETE'])
+def recovery_draft(chapter_id):
+    """One recovery copy per chapter, separate from canonical text and snapshots."""
+    with path_lock(chapter_path(chapter_id)):
+        chapter = reopen_chapter(chapter_id)
+        if not chapter:
+            return jsonify(success=False, error=t('novel.recovery.chapterMissing')), 404
+        try:
+            current = _read_draft(chapter_id)
+        except (OSError, ValueError):
+            return jsonify(success=False, error=t('novel.recovery.draftUnreadable')), 500
+        if request.method == 'GET':
+            return jsonify(success=True, data=current)
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify(success=False, error=t('novel.recovery.badDraft')), 400
+        if payload.get('saved_at') != (current or {}).get('saved_at'):
+            return _conflict()
+        path = draft_path(chapter_id)
+        if request.method == 'DELETE':
+            path.unlink(missing_ok=True)
+            return jsonify(success=True)
+        if chapter.get('generation_task_id'):
+            return _conflict('busy')
+        model, error = parse_json_payload(RecoveryDraftRequest, payload)
         if error:
             return jsonify(error), 400
-        data = model_to_payload(schema)
+        if model.base_updated_at != chapter['updated_at']:
+            return _conflict()
+        data = model_to_payload(model)
+        data['saved_at'] = datetime.now().isoformat(timespec='microseconds')
+        atomic_write_json(str(path), data)
+        return jsonify(success=True, data={'saved_at': data['saved_at']})
 
-        chapter = chapter_repo.get(chapter_id)
+
+@novel_bp.route('/chapter/<chapter_id>', methods=['PUT'])
+def update_chapter(chapter_id: str):
+    """Save the author's changes, checking the revision under the same lock."""
+    schema, error = parse_json_payload(ChapterUpdateRequest, request.get_json(silent=True) or {})
+    if error:
+        return jsonify(error), 400
+    data = model_to_payload(schema)
+    with path_lock(chapter_path(chapter_id)):
+        chapter = reopen_chapter(chapter_id)
         if not chapter:
-            return jsonify({"success": False, "error": f"章节 {chapter_id} 不存在"}), 404
-
-        should_snapshot = any(key in data for key in ('draft_text', 'title', 'summary'))
-        if should_snapshot:
+            return jsonify(success=False, error=t('novel.recovery.chapterMissing')), 404
+        if chapter.get('generation_task_id'):
+            return _conflict('busy')
+        if 'base_updated_at' in data and data['base_updated_at'] != chapter.get('updated_at'):
+            return _conflict()
+        # A null stamp means the editor opened before a draft existed.
+        # exclude_none drops that distinction, so check fields explicitly.
+        uses_drafts = 'draft_saved_at' in schema.model_fields_set
+        if uses_drafts and schema.draft_saved_at != (_read_draft(chapter_id) or {}).get('saved_at'):
+            return _conflict()
+        manuscript = ('draft_text', 'title', 'summary')
+        changed = any(k in data and data[k] != chapter.get(k) for k in manuscript)
+        if changed:
             chapter_repo.save_version(chapter_id, reason=data.get('version_reason') or 'before manual edit')
-
+        for key in (*manuscript, 'scenes', 'narrative_state_update'):
+            if key in data:
+                chapter[key] = data[key]
         if 'draft_text' in data:
-            chapter['draft_text'] = data['draft_text']
-        if 'title' in data:
-            chapter['title'] = data['title']
-        if 'summary' in data:
-            chapter['summary'] = data['summary']
-        if 'scenes' in data:
-            chapter['scenes'] = data['scenes']
-        if 'narrative_state_update' in data:
-            chapter['narrative_state_update'] = data['narrative_state_update']
-
+            chapter['word_count'] = len(chapter['draft_text'])
         chapter_repo.save(chapter)
-
-        if 'draft_text' in data:
-            chapter_repo.save_full_markdown(chapter_id, chapter['draft_text'])
-
-        return jsonify({
-            "success": True,
-            "data": chapter
-        })
-
-    except Exception as e:
-        logger.error(f"更新章节失败: {str(e)}")
-        return jsonify({"success": False, "error": str(e)}), 500
+        if changed:
+            chapter_repo.save_structured_markdown(chapter_id, chapter)
+        if uses_drafts and schema.draft_saved_at:
+            draft_path(chapter_id).unlink(missing_ok=True)
+        return jsonify(success=True, data=chapter)
 
 
 @novel_bp.route('/chapter/<chapter_id>', methods=['DELETE'])
@@ -203,6 +258,7 @@ def diff_chapter_version(chapter_id: str, version_id: str):
 
 
 @novel_bp.route('/chapter/<chapter_id>/version/<version_id>/restore', methods=['POST'])
+@_require_idle_chapter
 def restore_chapter_version(chapter_id: str, version_id: str):
     """将章节正文/标题/摘要回滚到指定版本。"""
     try:
@@ -216,6 +272,7 @@ def restore_chapter_version(chapter_id: str, version_id: str):
 
 
 @novel_bp.route('/chapter/<chapter_id>/confirm-state', methods=['POST'])
+@_require_idle_chapter
 def confirm_narrative_state(chapter_id: str):
     """确认并写回叙事状态更新（§14.3: 状态写回需人工确认）"""
     try:
@@ -326,6 +383,8 @@ def list_chapters(project_id: str):
     """列出项目的所有章节"""
     try:
         chapters = chapter_repo.list_by_project(project_id)
+        chapters = [(reopen_chapter(c['chapter_id']) or c) if c.get('generation_task_id') else c
+                    for c in chapters]
 
         return jsonify({
             "success": True,
@@ -505,6 +564,7 @@ def get_chapter_checkpoint_diff_by_id(chapter_id: str, checkpoint_id: str):
 
 
 @novel_bp.route('/chapter/<chapter_id>/rollback-state', methods=['POST'])
+@_require_idle_chapter
 def rollback_narrative_state(chapter_id: str):
     """兼容章节页旧入口：默认回滚到当前章节 checkpoint 的 before 状态。"""
     try:
@@ -555,3 +615,35 @@ def download_chapter(chapter_id: str):
     except Exception as e:
         logger.error(f"下载章节失败: {str(e)}")
         return jsonify({"success": False, "error": str(e)}), 500
+
+
+@novel_bp.route('/project/<project_id>/manuscript', methods=['GET'])
+def manuscript(project_id):
+    """Export only saved titles and prose, in chapter order."""
+    from io import BytesIO
+    import re
+    project = project_repo.get(project_id)
+    if not project:
+        return jsonify(success=False, error=t('novel.recovery.noMatch')), 404
+    fmt = request.args.get('format', 'txt')
+    if fmt not in ('txt', 'md'):
+        return jsonify(success=False, error=t('novel.recovery.format')), 400
+    title = str(project.get('name') or t('novel.recovery.untitled')).strip()
+    parts = [('# ' if fmt == 'md' else '') + title]
+    for chapter in chapter_repo.list_by_project(project_id):
+        body = chapter.get('draft_text', chapter.get('draft')) or ''
+        # Regeneration keeps the published text until its replacement commits.
+        if not body.strip():
+            continue
+        number = t('novel.recovery.chapter', n=chapter.get('chapter_number', ''))
+        heading = (chapter.get('title') or '').strip()
+        if not heading.startswith(number):
+            heading = f'{number}  {heading}'.rstrip()
+        parts.extend([('## ' if fmt == 'md' else '') + heading, body.strip('\r\n')])
+    if len(parts) == 1:
+        return jsonify(success=False, error=t('novel.recovery.noChapters')), 422
+    encoding = 'utf-8-sig' if fmt == 'txt' else 'utf-8'
+    content = ('\n\n'.join(parts) + '\n').encode(encoding)
+    filename = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', title)[:80].strip(' .') or 'FateLoom'
+    return send_file(BytesIO(content), as_attachment=True, download_name=f'{filename}.{fmt}',
+                     mimetype='text/plain' if fmt == 'txt' else 'text/markdown')

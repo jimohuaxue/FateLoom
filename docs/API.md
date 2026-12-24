@@ -134,6 +134,18 @@ utils.py        共享工具与 legacy helper
 | POST | `/api/novel/project/<project_id>/upload` | 上传小说材料 |
 | POST | `/api/novel/project/<project_id>/build-graph` | 构建小说知识图谱 |
 
+#### 书库、任务恢复与正文导出
+
+- `GET /api/novel/project/list?q=灯塔&limit=20&offset=0&summary=1`：先搜索书名、题材、核心设定和主题，再按最近编辑降序分页。`summary=1` 返回卡片字段，按章节文件统计 `chapters_count` 和最近编辑时间。`count` 是本页条数，`total` 为匹配总数；另有 `has_more` 和 `unreadable`（无法读取的项目文件数）。
+- `GET /api/novel/project/<project_id>`：检查准备任务；仍在运行则保留任务 ID。中断、失败或记录缺失时解除对应锁，返回 `task_failure: {stage, reason}`。`stage` 为 `graph`、`characters` 或 `config`。只在作者点击重试后重新提交；已有任务则返回 `reused: true`、`stage` 与原 `task_id`。重试从该阶段开头执行，不承诺恢复模型内部进度。
+- `GET /api/novel/project/<project_id>/manuscript?format=txt|md`：下载按章节号排列的已保存正文。TXT 使用 UTF-8 BOM，Markdown 为 UTF-8。重生成期间导出上次保存的版本；跳过无正文的章节，不含暂存稿、日志或审稿意见。没有可导出的正文返回 422。
+
+#### 审稿页暂存与并发编辑
+
+`/api/novel/chapter/<chapter_id>/draft` 支持 `GET`、`PUT`、`DELETE`。每章一份 `recovery-draft.json`，与 `chapter.json` 和版本快照分开。`GET` 返回暂存稿或 `data: null`。`PUT` 需要 `title`、`summary`、`draft_text`、`base_updated_at`（打开时章节的 `updated_at`），以及上次暂存返回的 `saved_at`（首次为 null）。`DELETE` 通过 JSON 提交当前 `saved_at`。保存到正文的 `PUT /api/novel/chapter/<chapter_id>` 使用 `base_updated_at` 与 `draft_saved_at` 校验，成功后清除对应暂存。冲突返回 409，不自动覆盖另一窗口。旧客户端仍能使用原来的正文更新接口。
+
+当前进度由单进程中的后台线程执行，文件锁也只在进程内生效；不要让多个后端进程同时指向同一份作品目录。
+
 ### 6.2 Project Checkpoint
 
 | Method | Path | 用途 |

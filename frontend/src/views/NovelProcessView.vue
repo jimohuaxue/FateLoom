@@ -47,6 +47,16 @@
 
       <div class="panel-wrapper right" :style="rightPanelStyle">
         <div class="novel-workbench">
+          <div v-if="problem" role="alert" class="recovery-panel">
+            <strong>{{ stageKey[problem.stage] ? t(`novel.recovery.${problem.stage}`) + ' · ' : '' }}{{ t('novel.recovery.' + problem.reason) }}</strong>
+            <p v-if="problem.detail">{{ problem.detail }}</p>
+            <div class="recovery-actions">
+              <button v-if="problem.stage !== 'upload'" class="action-btn" @click="retryStep">{{ retryLabel }}</button>
+              <button v-if="currentStep === 2 && projectData?.characters?.length && !problem.check" class="action-btn secondary-action" @click="keepCards">{{ t('novel.recovery.keepCards') }}</button>
+              <button class="action-btn secondary-action" @click="router.push('/')">{{ t('novel.recovery.back') }}</button>
+            </div>
+          </div>
+          <p v-if="graphWarning" class="review-message">{{ t('novel.recovery.noGraph') }}</p>
           <section v-if="currentStep === 1" class="step-card" :class="{ active: currentStep === 1 }">
             <div class="card-header">
               <div class="step-info">
@@ -54,14 +64,14 @@
                 <span class="step-title">{{ $t('novel.step1.worldBuild') }}</span>
               </div>
               <div class="step-status">
-                <span v-if="currentPhase === 3" class="badge success">{{ $t('common.completed') }}</span>
+                <span v-if="problem" class="badge failed">{{ t('common.failed') }}</span>
+                <span v-else-if="currentPhase === 3" class="badge success">{{ $t('common.completed') }}</span>
                 <span v-else-if="currentPhase >= 0" class="badge processing">{{ phaseLabel }}</span>
                 <span v-else class="badge pending">{{ $t('common.pending') }}</span>
               </div>
             </div>
 
             <div class="card-content">
-              <p class="api-note">POST /api/novel/project · POST /api/novel/project/:id/upload</p>
               <p class="description">{{ $t('novel.step1.worldBuildDesc') }}</p>
 
               <div v-if="projectData" class="info-card">
@@ -125,9 +135,9 @@
                 {{ $t('novel.step1.enterCharacterCreation') }} ➝
               </button>
 
-              <div v-else-if="phase === -1" class="done-box">
-                <p>{{ $t('common.error') }}</p>
-                <button class="action-btn" @click="retryGraphBuild">{{ $t('common.retry') }}</button>
+              <div v-else-if="phase === -2" class="done-box">
+                <p>{{ t('novel.recovery.notStarted') }}</p>
+                <button class="action-btn" @click="launchStage('graph')">{{ t('novel.recovery.startGraph') }}</button>
               </div>
             </div>
           </section>
@@ -139,14 +149,14 @@
                 <span class="step-title">{{ $t('novel.step2.characterCreation') }}</span>
               </div>
               <div class="step-status">
-                <span v-if="phase === 3" class="badge success">{{ $t('common.completed') }}</span>
-                <span v-else-if="isGeneratingCharacters" class="badge processing">{{ progressText }}</span>
+                <span v-if="problem" class="badge failed">{{ t('common.failed') }}</span>
+                <span v-else-if="phase === 3" class="badge success">{{ $t('common.completed') }}</span>
+                <span v-else-if="isGeneratingCharacters || isGeneratingConfig" class="badge processing">{{ statusText }}</span>
                 <span v-else class="badge pending">{{ $t('common.pending') }}</span>
               </div>
             </div>
 
             <div class="card-content">
-              <p class="api-note">POST /api/novel/project/:id/characters/generate</p>
               <p class="description">{{ $t('novel.step2.characterCreationDesc') }}</p>
 
 
@@ -267,7 +277,7 @@
               </div>
 
 
-              <div v-if="projectData?.characters?.length && phase !== 3 && !isGeneratingCharacters && !isGeneratingConfig" class="done-box review-gate">
+              <div v-if="!problem && projectData?.characters?.length && phase !== 3 && !isGeneratingCharacters && !isGeneratingConfig" class="done-box review-gate">
                 <p>{{ $t('novel.step2.reviewGateDesc') }}</p>
                 <button class="action-btn" @click="continueAfterCharacterReview" :disabled="isSavingCharacterReview">
                   {{ $t('novel.step2.confirmCharactersAndGenerateConfig') }} ➝
@@ -294,11 +304,6 @@
                 <p>{{ $t('novel.step2.generatingConfig') }}</p>
               </div>
 
-              <div v-else-if="phase === -1" class="done-box">
-                <p>{{ $t('common.error') }}</p>
-                <button v-if="!projectData?.characters?.length" class="action-btn" @click="startCharacterGeneration">{{ $t('common.retry') }}</button>
-                <button v-else class="action-btn" @click="startNarrativeConfigGeneration">{{ $t('common.retry') }}</button>
-              </div>
             </div>
           </section>
         </div>
@@ -350,9 +355,13 @@ const selectedCharacterReview = ref(null)
 const isLoadingCharacterReviews = ref(false)
 const isRollingBackCharacterReview = ref(false)
 
-let graphPollTimer = null
-let charPollTimer = null
-let configPollTimer = null
+let pollTimer = null
+let epoch = 0
+let disposed = false
+const problem = ref(null)
+const graphWarning = ref(false)
+const stageKey = { graph: 'retryGraph', characters: 'retryCharacters', config: 'retryConfig' }
+const retryLabel = computed(() => t(`novel.recovery.${problem.value?.check ? 'reconnect' : stageKey[problem.value?.stage] || 'refresh'}`))
 
 const leftPanelStyle = computed(() => {
   if (viewMode.value === 'graph') return { width: '100%', opacity: 1, transform: 'translateX(0)' }
@@ -367,22 +376,16 @@ const rightPanelStyle = computed(() => {
 })
 
 const statusClass = computed(() => {
-  if (phase.value < 0) return 'processing'
-  if (phase.value === 3 || currentStep.value === 2 && projectData.value?.characters?.length) return 'completed'
-  return 'processing'
+  if (problem.value) return 'error'
+  if (isGeneratingCharacters.value || isGeneratingConfig.value || (currentStep.value === 1 && phase.value === 1)) return 'processing'
+  return 'completed'
 })
-
 const statusText = computed(() => {
-  if (currentStep.value === 1) {
-    if (phase.value === 3) return t('common.completed')
-    if (phase.value === 2) return t('novel.progress.generatingNarrativeConfig')
-    if (phase.value === 1) return t('novel.progress.generatingCharacters')
-    if (phase.value === 0) return t('novel.step1.ontologyGenerating')
-    return t('common.pending')
-  }
-  if (phase.value === 3) return t('novel.step2.configGenerated')
-  if (isGeneratingCharacters.value) return progressText.value || t('novel.step2.generatingCharacters')
-  return t('common.ready')
+  if (problem.value) return t('common.failed')
+  if (isGeneratingCharacters.value) return t('novel.step2.generatingCharacters')
+  if (isGeneratingConfig.value) return t('novel.step2.generatingConfig')
+  if (currentStep.value === 1 && phase.value === 1) return t('common.processing')
+  return phase.value === 3 ? t('common.completed') : t('common.ready')
 })
 
 const graphStats = computed(() => ({
@@ -404,8 +407,8 @@ const activeStep2Detail = computed(() => {
   if (isGeneratingConfig.value || phase.value === 2) return configProgressDetail.value
   return characterProgressDetail.value
 })
-const showStep1Progress = computed(() => currentStep.value === 1 && phase.value !== 3 && phase.value !== -1 && activeGraphProgress.value >= 0)
-const showStep2Progress = computed(() => currentStep.value === 2 && (isGeneratingCharacters.value || isGeneratingConfig.value || phase.value === 1 || phase.value === 2))
+const showStep1Progress = computed(() => !problem.value && currentStep.value === 1 && [0, 1, 2].includes(phase.value))
+const showStep2Progress = computed(() => !problem.value && (isGeneratingCharacters.value || isGeneratingConfig.value))
 const hasUnsavedCharacterReview = computed(() => editingCharacterIndex.value >= 0)
 const hasCharacterReviewHistory = computed(() => characterReviewHistory.value.length > 0)
 
@@ -416,12 +419,9 @@ const toggleMaximize = (target) => {
 }
 
 const clearTimers = () => {
-  if (graphPollTimer) clearInterval(graphPollTimer)
-  if (charPollTimer) clearInterval(charPollTimer)
-  if (configPollTimer) clearInterval(configPollTimer)
-  graphPollTimer = null
-  charPollTimer = null
-  configPollTimer = null
+  epoch++
+  clearTimeout(pollTimer)
+  pollTimer = null
 }
 
 const loadGraph = async (graphId) => {
@@ -429,6 +429,9 @@ const loadGraph = async (graphId) => {
   try {
     const res = await getGraphData(graphId)
     if (res.success) graphData.value = res.data
+    graphWarning.value = false
+  } catch {
+    graphWarning.value = true
   } finally {
     graphLoading.value = false
   }
@@ -495,101 +498,98 @@ const rollbackCharacterReviewVersion = async (review, targetVersion = 'before') 
   }
 }
 
-const retryGraphBuild = async () => {
-  if (!projectData.value?.project_id) return
-  currentPhase.value = 1
-  phase.value = 1
-  graphProgress.value = 0
-  graphProgressMessage.value = t('novel.step1.graphBuildQueued')
-  graphProgressDetail.value = null
-  const graphRes = await buildNovelGraph(projectData.value.project_id)
-  if (graphRes.success) {
-    graphPollTimer = setInterval(() => pollGraphTask(graphRes.data.task_id), 2000)
-  }
+function failStep(stage, reason, detail = '', check = false) {
+  clearTimers()
+  currentStep.value = ['characters', 'config'].includes(stage) ? 2 : 1
+  phase.value = currentPhase.value = -1
+  isGeneratingCharacters.value = isGeneratingConfig.value = false
+  graphProgress.value = configProgress.value = characterProgress.value = 0
+  graphProgressDetail.value = configProgressDetail.value = characterProgressDetail.value = null
+  characterReviewMessage.value = ''
+  problem.value = { stage, reason, detail, check }
 }
 
-const pollGraphTask = async (taskId) => {
-  const res = await getTaskStatus(taskId)
-  if (!res.success) return
-  const task = res.data
-  graphProgress.value = task.progress || 0
-  graphProgressMessage.value = task.message || graphProgressMessage.value
-  graphProgressDetail.value = task.progress_detail || null
-  phase.value = task.status === 'completed' ? 3 : task.status === 'failed' ? -1 : 2
-  phaseLabel.value = task.message || phaseLabel.value
-  if (task.status === 'completed') {
-    clearInterval(graphPollTimer)
-    graphPollTimer = null
-    const proj = await getNovelProject(projectData.value.project_id)
-    if (proj.success) {
-      projectData.value = proj.data
-      if (proj.data.graph_id) await loadGraph(proj.data.graph_id)
-    }
-    currentPhase.value = 3
-    graphProgress.value = 100
-  } else if (task.status === 'failed') {
-    clearInterval(graphPollTimer)
-    graphPollTimer = null
-    const proj = await getNovelProject(projectData.value.project_id)
-    if (proj.success) projectData.value = proj.data
-  }
+function begin(stage) {
+  clearTimers()
+  problem.value = null
+  currentStep.value = stage === 'graph' ? 1 : 2
+  phase.value = currentPhase.value = stage === 'config' ? 2 : 1
+  isGeneratingCharacters.value = stage === 'characters'
+  isGeneratingConfig.value = stage === 'config'
+  characterReviewMessage.value = ''
+  graphProgress.value = configProgress.value = characterProgress.value = 0
+  graphProgressDetail.value = configProgressDetail.value = characterProgressDetail.value = null
+  graphProgressMessage.value = phaseLabel.value = t('novel.step1.graphBuildQueued')
+  progressText.value = t('novel.step2.generatingCharacters')
+  configProgressMessage.value = t('novel.step2.generatingConfig')
+  return epoch
 }
 
-const pollCharacterTask = async (taskId) => {
-  const res = await getTaskStatus(taskId)
-  if (!res.success) return
-  const task = res.data
-  characterProgress.value = task.progress || 0
-  characterProgressDetail.value = task.progress_detail || null
-  progressText.value = task.message || progressText.value
-  if (task.status === 'completed') {
-    clearInterval(charPollTimer)
-    charPollTimer = null
-    isGeneratingCharacters.value = false
-    const proj = await getNovelProject(projectData.value.project_id)
-    if (proj.success) {
-      projectData.value = proj.data
-      characterProgress.value = 100
-      characterReviewMessage.value = t('novel.step2.reviewHint')
-      await loadCharacterReviewHistory()
-    }
+async function follow(stage, id, serial, misses = 0) {
+  if (serial !== epoch || disposed) return
+  let task
+  try {
+    task = (await getTaskStatus(id)).data
+    if (!task?.status) throw new Error('No task status')
+  } catch (e) {
+    if (serial !== epoch || disposed) return
+    if (e.status === 404) return failStep(stage, 'missing')
+    if (misses >= 2) return failStep(stage, 'connection', '', true)
+    pollTimer = setTimeout(() => follow(stage, id, serial, misses + 1), 2000 * (misses + 1))
+    return
   }
+  if (serial !== epoch || disposed) return
   if (task.status === 'failed') {
-    clearInterval(charPollTimer)
-    charPollTimer = null
-    isGeneratingCharacters.value = false
-    const proj = await getNovelProject(projectData.value.project_id)
-    if (proj.success) projectData.value = proj.data
+    return failStep(stage, task.error === 'Task was interrupted by backend restart' ? 'interrupted' : 'failed',
+      task.error === 'Task was interrupted by backend restart' ? '' : task.error)
   }
+  if (task.status === 'completed') {
+    await reconnect()
+    return
+  }
+  const [percent, label, detail] = {
+    graph: [graphProgress, graphProgressMessage, graphProgressDetail],
+    characters: [characterProgress, progressText, characterProgressDetail],
+    config: [configProgress, configProgressMessage, configProgressDetail],
+  }[stage]
+  percent.value = task.progress ?? 0
+  label.value = task.message || label.value
+  detail.value = task.progress_detail || null
+  pollTimer = setTimeout(() => follow(stage, id, serial), 2000)
 }
 
-const pollConfigTask = async (taskId) => {
-  const res = await getTaskStatus(taskId)
-  if (!res.success) return
-  const task = res.data
-  configProgress.value = task.progress || 0
-  configProgressMessage.value = task.message || configProgressMessage.value
-  configProgressDetail.value = task.progress_detail || null
-  progressText.value = task.message || progressText.value
-  if (task.status === 'completed') {
-    clearInterval(configPollTimer)
-    configPollTimer = null
-    isGeneratingConfig.value = false
-    const proj = await getNovelProject(projectData.value.project_id)
-    if (proj.success) {
-      projectData.value = proj.data
-      currentPhase.value = 3
-      phase.value = 3
-      configProgress.value = 100
-    }
+async function launchStage(stage) {
+  const id = projectData.value?.project_id
+  if (!id || disposed || isGeneratingCharacters.value || isGeneratingConfig.value || isSavingCharacterReview.value) return
+  if (stage === 'characters' && hasUnsavedCharacterReview.value) {
+    characterReviewMessage.value = t('novel.step2.reviewHint')
+    return
   }
-  if (task.status === 'failed') {
-    clearInterval(configPollTimer)
-    configPollTimer = null
-    isGeneratingConfig.value = false
-    const proj = await getNovelProject(projectData.value.project_id)
-    if (proj.success) projectData.value = proj.data
+  const serial = begin(stage)
+  try {
+    const send = {
+      graph: () => buildNovelGraph(id),
+      characters: () => generateCharacters(id),
+      config: () => generateNarrativeConfig(id, {chapter_number: 1}),
+    }[stage]
+    const { data } = await send()
+    if (serial !== epoch || disposed) return
+    if (!data?.task_id) return failStep(stage, 'connection', '', true)
+    const actual = data.stage || stage
+    await follow(actual, data.task_id, actual === stage ? serial : begin(actual))
+  } catch (e) {
+    if (serial !== epoch || disposed) return
+    if (!e.status || e.status >= 500) return failStep(stage, 'connection', '', true)
+    failStep(stage, 'failed', e.message)
   }
+}
+const startCharacterGeneration = () => launchStage('characters')
+const startNarrativeConfigGeneration = () => launchStage('config')
+const retryStep = () => problem.value?.check ? reconnect() : launchStage(problem.value.stage)
+const keepCards = () => {
+  problem.value = null
+  phase.value = currentPhase.value = 1
+  characterReviewMessage.value = t('novel.step2.reviewHint')
 }
 
 const createAndBuildProject = async (pending) => {
@@ -626,138 +626,41 @@ const createAndBuildProject = async (pending) => {
   const projRes = await getNovelProject(res.data.project_id)
   if (projRes.success) projectData.value = projRes.data
 
-  currentPhase.value = 1
-  phase.value = 1
-  graphProgress.value = 20
-  graphProgressMessage.value = t('novel.step1.graphBuildQueued')
-
-  const graphRes = await buildNovelGraph(res.data.project_id)
-  if (graphRes.success) {
-    graphPollTimer = setInterval(() => pollGraphTask(graphRes.data.task_id), 2000)
-  }
+  await launchStage('graph')
 }
 
-const resumeProject = async (projectId) => {
-  const res = await getNovelProject(projectId)
-  if (!res.success) return
-  projectData.value = res.data
-  await loadCharacterReviewHistory()
-  if (res.data.graph_id) await loadGraph(res.data.graph_id)
-
-  const hasCharacters = Array.isArray(res.data.characters) && res.data.characters.length > 0
-  const hasNarrativeConfig = !!(res.data.narrative_config && Object.keys(res.data.narrative_config).length)
-
-  if (res.data.graph_build_task_id) {
-    currentPhase.value = 1
-    phase.value = 1
-    graphProgress.value = Math.max(graphProgress.value, 1)
-    graphProgressMessage.value = res.data.progress_message || t('novel.step1.graphBuildQueued')
-    graphPollTimer = setInterval(() => pollGraphTask(res.data.graph_build_task_id), 2000)
-    return
-  }
-
-  if (res.data.character_generation_task_id) {
-    currentStep.value = 2
-    phase.value = 1
-    currentPhase.value = 1
-    isGeneratingCharacters.value = true
-    characterProgress.value = Math.max(characterProgress.value, 1)
-    progressText.value = res.data.progress_message || t('novel.step2.generatingCharacters')
-    charPollTimer = setInterval(() => pollCharacterTask(res.data.character_generation_task_id), 2000)
-    return
-  }
-
-  if (res.data.narrative_config_task_id) {
-    currentStep.value = 2
-    phase.value = 2
-    currentPhase.value = 2
-    isGeneratingConfig.value = true
-    configProgress.value = Math.max(configProgress.value, 1)
-    configProgressMessage.value = res.data.progress_message || t('novel.step2.generatingConfig')
-    configPollTimer = setInterval(() => pollConfigTask(res.data.narrative_config_task_id), 2000)
-    return
-  }
-
-  if (hasCharacters && !hasNarrativeConfig) {
-    currentStep.value = 2
-    phase.value = 1
-    currentPhase.value = 1
-    characterProgress.value = 100
-    characterReviewMessage.value = t('novel.step2.reviewHint')
-    return
-  }
-
-  if (res.data.status === 'config_generated' || hasNarrativeConfig) {
-    currentStep.value = 2
-    phase.value = 3
-    currentPhase.value = 3
-    return
-  }
-  if (res.data.status === 'graph_completed' || res.data.graph_id) {
-    currentPhase.value = 3
-    phase.value = 3
-    return
-  }
-
-  if ((res.data.files?.length || res.data.total_text_length > 0) && !res.data.graph_id) {
-    currentPhase.value = 1
-    phase.value = 1
-    const graphRes = await buildNovelGraph(projectId)
-    if (graphRes.success) {
-      graphPollTimer = setInterval(() => pollGraphTask(graphRes.data.task_id), 2000)
+async function reconnect() {
+  clearTimers()
+  const serial = epoch
+  const projectId = projectData.value?.project_id || route.params.projectId
+  if (!projectId || projectId === 'new') return failStep('upload', 'incomplete')
+  try {
+    const {data: book} = await getNovelProject(projectId)
+    if (disposed || serial !== epoch) return
+    projectData.value = book
+    problem.value = null
+    isGeneratingCharacters.value = isGeneratingConfig.value = false
+    if (book.graph_id) loadGraph(book.graph_id)
+    if (book.characters?.length) loadCharacterReviewHistory()
+    for (const [stage, id] of [['graph',book.graph_build_task_id], ['characters',book.character_generation_task_id], ['config',book.narrative_config_task_id]]) {
+      if (id) return follow(stage, id, begin(stage))
     }
-    return
-  }
-
-  if (res.data.status === 'graph_building') {
-    currentPhase.value = 1
-    phase.value = 1
-    return
-  }
-  if (res.data.status === 'ontology_generated') {
-    currentPhase.value = 1
-    phase.value = 1
-    return
-  }
-  if (res.data.status === 'failed') {
-    currentPhase.value = -1
-    phase.value = -1
-  }
-}
-
-const startCharacterGeneration = async () => {
-  if (!projectData.value?.project_id) return
-  isGeneratingCharacters.value = true
-  currentStep.value = 2
-  phase.value = 1
-  characterProgress.value = 0
-  characterProgressDetail.value = null
-  progressText.value = t('novel.step2.generatingCharacters')
-  characterReviewMessage.value = ''
-  editingCharacterIndex.value = -1
-  const res = await generateCharacters(projectData.value.project_id)
-  if (res.success) {
-    charPollTimer = setInterval(() => pollCharacterTask(res.data.task_id), 2000)
-  } else {
-    isGeneratingCharacters.value = false
-  }
-}
-
-const startNarrativeConfigGeneration = async () => {
-  if (!projectData.value?.project_id) return
-  isGeneratingConfig.value = true
-  currentPhase.value = 2
-  phase.value = 2
-  configProgress.value = 0
-  configProgressMessage.value = t('novel.step2.generatingConfig')
-  configProgressDetail.value = null
-  const res = await generateNarrativeConfig(projectData.value.project_id, {
-    chapter_number: 1
-  })
-  if (res.success) {
-    configPollTimer = setInterval(() => pollConfigTask(res.data.task_id), 2000)
-  } else {
-    isGeneratingConfig.value = false
+    if (book.task_failure) return failStep(book.task_failure.stage, book.task_failure.reason)
+    if (book.narrative_config && Object.keys(book.narrative_config).length) {
+      currentStep.value = 2
+      phase.value = currentPhase.value = 3
+    } else if (book.characters?.length) {
+      currentStep.value = 2
+      keepCards()
+    } else if (book.graph_id) {
+      currentStep.value = 1
+      phase.value = currentPhase.value = 3
+    } else if (book.files?.length || book.total_text_length) {
+      currentStep.value = 1
+      phase.value = currentPhase.value = -2
+    } else failStep('upload', 'incomplete')
+  } catch (e) {
+    if (serial === epoch && !disposed) failStep('load', 'connection', '', true)
   }
 }
 
@@ -829,7 +732,7 @@ const saveCharacterReview = async () => {
 
 const continueAfterCharacterReview = async () => {
   if (hasUnsavedCharacterReview.value) await saveCharacterReview()
-  if (isSavingCharacterReview.value) return
+  if (isSavingCharacterReview.value || hasUnsavedCharacterReview.value) return
   await startNarrativeConfigGeneration()
 }
 
@@ -849,17 +752,21 @@ const init = async () => {
   const pending = getPendingUpload()
   const projectId = route.params.projectId
   if (projectId && projectId !== 'new') {
-    await resumeProject(projectId)
+    await reconnect()
     return
   }
   if (pending.isPending && pending.mode === 'novel' && pending.files?.length) {
-    await createAndBuildProject(pending)
-    clearPendingUpload()
-  }
+    try {
+      await createAndBuildProject(pending)
+      clearPendingUpload()
+    } catch (e) {
+      failStep('upload', 'incomplete', e.message)
+    }
+  } else failStep('upload', 'incomplete')
 }
 
 onMounted(init)
-onUnmounted(clearTimers)
+onUnmounted(() => { disposed = true; clearTimers() })
 </script>
 
 <style scoped>
@@ -917,6 +824,12 @@ onUnmounted(clearTimers)
 .status-indicator { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #666; font-weight: 500; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #CCC; }
 .status-indicator.processing .dot { background: #FF5722; animation: pulse 1s infinite; }
+.badge.failed, .status-indicator.error { background: #fff0e9; color: #a03618; }
+.status-indicator.error .dot { background: #bf4625; }
+.recovery-panel { border: 1px solid #efb99f; background: #fff8f3; padding: 18px; border-radius: 12px; margin-bottom: 16px; color:#873316; line-height:1.65; overflow-wrap:anywhere; }
+.recovery-panel p { margin: 6px 0; font-size: 13px; }
+.recovery-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.recovery-actions .action-btn { width:auto; padding:9px 14px; margin:0; font-size:13px; }
 .status-indicator.completed .dot { background: #4CAF50; }
 @keyframes pulse { 50% { opacity: 0.5; } }
 .content-area { flex: 1; display: flex; position: relative; overflow: hidden; }

@@ -110,9 +110,19 @@ class GenerateChapterRequest(BaseModel):
     use_recommendation: bool = True
 
 
+class RecoveryDraftRequest(BaseModel):
+    title: str
+    summary: str
+    draft_text: str
+    base_updated_at: str
+    saved_at: str | None = None
+
+
 class ChapterUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="allow")
 
+    base_updated_at: str | None = None
+    draft_saved_at: str | None = None
     title: str | None = None
     summary: str | None = None
     draft_text: str | None = None

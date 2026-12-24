@@ -3,6 +3,7 @@
 from .utils import *  # noqa: F403, F401
 from . import utils as _novel_utils
 from . import _compat_threading
+from .recovery import complete_stage, fail_stage, reopen_project, reserve_stage, start_stage
 from .schemas import (
     CharacterReviewRollbackRequest,
     NovelProjectCreateRequest,
@@ -58,7 +59,7 @@ def create_novel_project():
 def get_novel_project(project_id: str):
     """获取小说项目详情"""
     try:
-        project = project_repo.get(project_id)
+        project = reopen_project(project_id)
 
         if not project:
             return jsonify({
@@ -315,14 +316,20 @@ def rollback_character_review(project_id: str, review_id: str):
 def list_novel_projects():
     """列出所有小说项目"""
     try:
-        limit = request.args.get('limit', 50, type=int)
-        projects = project_repo.list(limit=limit)
-
-        return jsonify({
-            "success": True,
-            "data": projects,
-            "count": len(projects)
-        })
+        limit = max(1, min(100, request.args.get('limit', 50, type=int)))
+        offset = max(0, request.args.get('offset', 0, type=int))
+        summary = request.args.get('summary') == '1'
+        page = project_repo.search(request.args.get('q', ''), offset, limit, library=summary)
+        if summary:
+            # Do not send full plots, characters, or model output for library tiles.
+            fields = ('project_id', 'name', 'genre', 'core_hook', 'theme', 'created_at', 'updated_at', 'status')
+            page['data'] = [dict(
+                {key: p.get(key) for key in fields},
+                chapters_count=p['chapters_count'],
+                can_continue=bool(p.get('narrative_config')) and not p.get('task_failure') and not any(
+                    p.get(field) for field in ('graph_build_task_id', 'character_generation_task_id', 'narrative_config_task_id')),
+            ) for p in page['data']]
+        return jsonify(success=True, **page)
 
     except Exception as e:
         logger.error(f"列出小说项目失败: {str(e)}")
@@ -434,10 +441,10 @@ def build_novel_graph(project_id: str):
 
         from ...models.task import TaskManager, TaskStatus
         task_manager = TaskManager()
-        task_id = task_manager.create_task(
-            task_type="novel_graph_build",
-            metadata={"project_id": project_id}
-        )
+        project, task_id, existing = reserve_stage(project_id, 'graph')
+        if existing:
+            return jsonify({"success": True, "data": {"project_id": project_id,
+                            "task_id": task_id, "stage": existing, "reused": True}})
 
         current_locale = get_locale()
 
@@ -472,14 +479,7 @@ def build_novel_graph(project_id: str):
                     "entity_types": ontology.get("entity_types", []),
                     "edge_types": ontology.get("edge_types", [])
                 }
-                project['status'] = NovelProjectStatus.ONTOLOGY_GENERATED.value
-                project_repo.save(project)
-
                 task_manager.update_task(task_id, progress=40, message="正在创建本地知识图谱...")
-
-                project['status'] = NovelProjectStatus.GRAPH_BUILDING.value
-                project['graph_build_task_id'] = task_id
-                project_repo.save(project)
 
                 graph_name = f"小说-{project.get('name', project_id)}"
                 builder = GraphBuilderService()
@@ -508,16 +508,14 @@ def build_novel_graph(project_id: str):
 
                 task_manager.update_task(task_id, progress=90, message="本地图谱处理完成，正在统计...")
 
-                project['graph_id'] = graph_id
-                project['graph_build_task_id'] = None
-                project['status'] = NovelProjectStatus.GRAPH_COMPLETED.value
-                project_repo.save(project)
-
                 graph_data = builder.get_graph_data(graph_id)
                 node_count = graph_data.get('node_count', 0) if isinstance(graph_data, dict) else 0
                 edge_count_g = graph_data.get('edge_count', 0) if isinstance(graph_data, dict) else 0
 
-                task_manager.complete_task(task_id, result={
+                complete_stage(project_id, 'graph', task_id, {
+                    'ontology': project['ontology'], 'graph_id': graph_id,
+                    'status': NovelProjectStatus.GRAPH_COMPLETED.value,
+                }, result={
                     "project_id": project_id,
                     "graph_id": graph_id,
                     "nodes": node_count,
@@ -528,16 +526,9 @@ def build_novel_graph(project_id: str):
             except Exception as e:
                 logger.error(f"小说图谱构建失败: {str(e)}")
                 logger.error(traceback.format_exc())
-                task_manager.fail_task(task_id, str(e))
+                fail_stage(project_id, 'graph', task_id, e)
 
-                project_update = project_repo.get(project_id)
-                if project_update:
-                    project_update['graph_build_task_id'] = None
-                    project_update['status'] = NovelProjectStatus.FAILED.value
-                    project_repo.save(project_update)
-
-        thread = _compat_threading().Thread(target=run_build, daemon=True)
-        thread.start()
+        start_stage(_compat_threading(), run_build, project_id, 'graph', task_id)
 
         return jsonify({
             "success": True,

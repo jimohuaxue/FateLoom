@@ -309,18 +309,43 @@ class NovelProjectManager:
     
     @classmethod
     def list_projects(cls, limit: int = 50) -> List[Dict[str, Any]]:
-        """列出所有小说项目"""
+        return cls.search_projects(limit=limit)['data']
+
+    @classmethod
+    def search_projects(cls, query='', offset=0, limit=50, *, library=False):
+        """Filter the whole library before paging, using the latest edit time."""
         cls._ensure_projects_dir()
-        
-        projects = []
-        for project_id in os.listdir(cls.NOVEL_PROJECTS_DIR):
-            project = cls.get_project(project_id)
-            if project and project.get('project_type') == 'novel':
-                projects.append(project)
-        
-        projects.sort(key=lambda p: p.get('created_at', ''), reverse=True)
-        return projects[:limit]
-    
+        from .chapter import ChapterManager
+        chapter_stats = ChapterManager.library_stats() if library else {}
+        matches, unreadable = [], 0
+        term = query.casefold().strip()
+        for pid in os.listdir(cls.NOVEL_PROJECTS_DIR):
+            try:
+                book = cls.get_project(pid)
+            except (OSError, ValueError):
+                unreadable += 1
+                continue
+            if book is None:
+                continue
+            if not isinstance(book, dict) or book.get('project_id') != pid:
+                unreadable += 1
+                continue
+            if book.get('project_type') != 'novel':
+                continue
+            if term and not any(term in str(book.get(k) or '').casefold()
+                                for k in ('name', 'genre', 'core_hook', 'hook', 'theme')):
+                continue
+            if library:
+                count, latest = chapter_stats.get(pid, (0, ''))
+                book['chapters_count'] = count
+                book['updated_at'] = max(latest, str(book.get('updated_at') or book.get('created_at') or ''))
+            matches.append(book)
+        matches.sort(key=lambda p: (str(p.get('updated_at') or p.get('created_at') or ''),
+                                    p['project_id']), reverse=True)
+        data = matches[offset:offset+limit]
+        return dict(data=data, count=len(data), total=len(matches), unreadable=unreadable,
+                    has_more=offset+len(data) < len(matches))
+
     @classmethod
     def delete_project(cls, project_id: str) -> bool:
         """删除小说项目及其所有文件"""

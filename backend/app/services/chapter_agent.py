@@ -445,7 +445,7 @@ class ChiefEditorAgent:
             if progress_callback:
                 progress_callback("planning", 0, "总编正在规划章节...")
 
-            chapter_request = chapter.get('chapter_request', {})
+            chapter_request = self.chapter_request or chapter.get('chapter_request', {})
             chapter_number = chapter.get('chapter_number', 1)
 
             planning_result = self._plan_chapter(chapter_number, chapter_request)
@@ -580,7 +580,10 @@ class ChiefEditorAgent:
                 "progress_message": "章节生成完成",
             })
 
-            ChapterManager.save_chapter(chapter)
+            # The task owner validates and atomically publishes the candidate
+            # after the worker returns. A failed attempt must keep the old book.
+            if not chapter.get('generation_task_id'):
+                ChapterManager.save_chapter(chapter)
 
             ChapterManager.save_agent_log(chapter_id, {
                 "stage": "planning",
@@ -642,7 +645,8 @@ class ChiefEditorAgent:
             ChapterManager.save_section_draft(chapter_id, "character_arc_check", json.dumps(character_arc_check, ensure_ascii=False, indent=2))
             ChapterManager.save_section_draft(chapter_id, "reader_experience_check", json.dumps(reader_experience_check, ensure_ascii=False, indent=2))
             ChapterManager.save_section_draft(chapter_id, "author_preference_learning", json.dumps(author_preference_learning, ensure_ascii=False, indent=2))
-            ChapterManager.save_structured_chapter_markdown(chapter_id, chapter)
+            if not chapter.get('generation_task_id'):
+                ChapterManager.save_structured_chapter_markdown(chapter_id, chapter)
 
             if progress_callback:
                 progress_callback("finalizing", 100, "章节生成完成")

@@ -46,6 +46,25 @@
 
       <div class="panel-wrapper right" :style="rightPanelStyle">
         <div class="chapter-gen-panel">
+          <div v-if="!chapterData && libraryChapters.length" class="chapter-gen-start">
+            <section class="chapter-shelf">
+              <div class="shelf-head">
+                <strong>{{ t('novel.recovery.chapterList') }} · {{ libraryChapters.length }}</strong>
+                <span>{{ t('novel.recovery.download') }}</span>
+                <button v-for="format in ['txt','md']" :key="format" type="button" :disabled="exporting || !hasText" @click="downloadBook(format)">{{ format.toUpperCase() }}</button>
+              </div>
+              <div v-if="exportError" class="form-error" role="alert">{{ exportError }}</div>
+              <nav :aria-label="t('novel.recovery.chapterList')" class="shelf-rows">
+                <button v-for="item in libraryChapters" :key="item.chapter_id" @click="reviewItem(item)">
+                  <span>{{ t('novel.recovery.chapter', {n:item.chapter_number}) }}</span>
+                  <strong>{{ item.title || t('novel.recovery.untitled') }}</strong>
+                  <small v-if="item.status === 'failed'" class="unfinished">{{ t('novel.recovery.unfinished') }}</small>
+                  <small v-else>{{ t('novel.recovery.wordCount', {n: item.word_count || 0}) }}</small>
+                  <span aria-hidden="true">→</span>
+                </button>
+              </nav>
+            </section>
+          </div>
           <div v-if="!isGenerating && !chapterData" class="chapter-gen-start">
             <h2>{{ $t('novel.step3.chapterGeneration') }}</h2>
             <p class="chapter-desc">{{ $t('novel.step3.startGeneratingChapter') }}</p>
@@ -67,6 +86,9 @@
 
             <div class="chapter-request-section">
               <h3>{{ $t('novel.step3.chapterRequestOptional') }}</h3>
+              <button v-if="!recommendation" class="btn-secondary tiny-btn request-recommendation" :disabled="recommending" @click="loadRecommendation">
+                {{ recommending ? t('common.loading') : t('novel.step3.nextChapterRecommendation') }}
+              </button>
               <div v-if="recommendation" class="recommendation-card">
                 <div class="recommendation-head">
                   <div>
@@ -146,11 +168,12 @@
 
           <div v-else-if="isGenerating" class="chapter-gen-progress">
             <h2>{{ progressMessage || $t('novel.step3.generatingChapter', { number: chapterNumber }) }}</h2>
-            <div class="progress-bar-container">
+            <button v-if="reconnectNeeded" class="btn-secondary" @click="reconnect">{{ t('novel.recovery.reconnect') }}</button>
+            <div v-else class="progress-bar-container">
               <div class="progress-bar" :style="{ width: progress + '%' }"></div>
             </div>
-            <p class="progress-text">{{ progress }}%</p>
-            <div v-if="progressDetail" class="progress-detail">
+            <p v-if="!reconnectNeeded" class="progress-text">{{ progress }}%</p>
+            <div v-if="progressDetail && !reconnectNeeded" class="progress-detail">
               <span class="stage-name">{{ progressDetail.current_stage_name || progressDetail.current_stage }}</span>
               <span v-if="progressDetail.current_item" class="stage-item">{{ progressDetail.item_description || progressDetail.current_item }}</span>
             </div>
@@ -180,7 +203,7 @@ import { useI18n } from 'vue-i18n'
 import GraphPanel from '../components/GraphPanel.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import { getNovelProject, getGraphData, listChapters, getNextChapterRecommendation } from '../api/novel'
-import { generateChapter, getChapter, checkProjectChapterConsistency } from '../api/novel'
+import { generateChapter, getChapter, checkProjectChapterConsistency, getManuscript } from '../api/novel'
 import { getTaskStatus } from '../api/graph'
 
 const route = useRoute()
@@ -218,7 +241,32 @@ const currentTaskId = ref(null)
 const formError = ref('')
 const systemLogs = ref([])
 const recommendation = ref(null)
-let progressResumeTimer = null
+const libraryChapters = ref([])
+const exportError = ref('')
+const exporting = ref(false)
+const recommending = ref(false)
+const hasText = computed(() => libraryChapters.value.some(c => (c.draft_text ?? c.draft ?? '').trim()))
+function reviewItem(item) {
+  router.push({name:'NovelReview', params:{projectId:currentProjectId.value,chapterId:item.chapter_id}})
+}
+async function downloadBook(format) {
+  if (exporting.value) return
+  exporting.value = true
+  exportError.value = ''
+  try {
+    const blob = await getManuscript(currentProjectId.value, format)
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    const name = (projectData.value.name || 'FateLoom').replace(/[\\/:*?"<>|]/g,'_').slice(0,80)
+    link.download = `${name}.${format}`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 30000)
+  } catch (e) { exportError.value = e.status === 422 ? t('novel.recovery.noChapters') : e.message }
+  finally { exporting.value = false }
+}
 
 const statusClass = computed(() => {
   if (isGenerating.value) return 'processing'
@@ -274,7 +322,7 @@ const loadProject = async () => {
     if (res.success) {
       projectData.value = res.data
       if (res.data.graph_id) {
-        await loadGraph(res.data.graph_id)
+        loadGraph(res.data.graph_id).catch(() => addLog(t('novel.recovery.noGraph')))
       }
       const chaptersRes = await listChapters(currentProjectId.value)
       const chapters = chaptersRes?.success ? chaptersRes.data || [] : []
@@ -283,9 +331,11 @@ const loadProject = async () => {
         return Number.isFinite(number) ? Math.max(max, number) : max
       }, 0)
       chapterNumber.value = maxChapterNumber + 1
-      await loadRecommendation()
-      const inProgressChapter = chapters.find(ch => ch.status === 'generating' || ch.status === 'planning' || ch.status === 'reviewing')
+      libraryChapters.value = chapters
+      recommendation.value = null
+      const inProgressChapter = chapters.find(ch => ch.generation_task_id)
       if (inProgressChapter?.generation_task_id) {
+        chapterNumber.value = inProgressChapter.chapter_number
         currentChapterId.value = inProgressChapter.chapter_id
         currentTaskId.value = inProgressChapter.generation_task_id
         isGenerating.value = true
@@ -293,11 +343,12 @@ const loadProject = async () => {
       }
     }
   } catch (e) {
-    addLog(`Error loading project: ${e.message}`)
+    formError.value = e.message
   }
 }
 
 const loadRecommendation = async () => {
+  recommending.value = true
   try {
     const res = await getNextChapterRecommendation(currentProjectId.value)
     if (res?.success) {
@@ -305,8 +356,8 @@ const loadRecommendation = async () => {
       if (res.data?.chapter_number) chapterNumber.value = res.data.chapter_number
     }
   } catch (e) {
-    addLog(`Recommendation unavailable: ${e.message}`)
-  }
+    formError.value = e.message
+  } finally { recommending.value = false }
 }
 
 const applyRecommendation = () => {
@@ -348,6 +399,7 @@ const refreshGraph = () => {
 }
 
 const startChapterGeneration = async () => {
+  if (isSubmitting.value || isGenerating.value) return
   isSubmitting.value = true
   formError.value = ''
   try {
@@ -376,6 +428,7 @@ const startChapterGeneration = async () => {
     })
 
     if (res.success) {
+      chapterNumber.value = res.data.chapter_number || chapterNumber.value
       currentChapterId.value = res.data.chapter_id
       currentTaskId.value = res.data.task_id
       isGenerating.value = true
@@ -393,36 +446,49 @@ const startChapterGeneration = async () => {
 
 let progressTimer = null
 
+let progressEpoch = 0
 const pollProgress = () => {
-  if (progressTimer) clearInterval(progressTimer)
-  progressTimer = setInterval(async () => {
-    if (!currentTaskId.value) return
+  clearTimeout(progressTimer)
+  const epoch = ++progressEpoch
+  let misses = 0
+  async function check() {
     try {
-      const taskRes = await getTaskStatus(currentTaskId.value)
-      if (taskRes.success) {
-        const task = taskRes.data
-        progress.value = task.progress || 0
-        progressMessage.value = task.message || ''
-        progressDetail.value = task.progress_detail || null
-
-        if (task.status === 'completed') {
-          clearInterval(progressTimer)
-          isGenerating.value = false
-          const chapterRes = await getChapter(currentChapterId.value)
-          if (chapterRes.success) {
-            chapterData.value = chapterRes.data
-          }
-          addLog('Chapter generation completed.')
-        } else if (task.status === 'failed') {
-          clearInterval(progressTimer)
-          isGenerating.value = false
-          addLog(`Chapter generation failed: ${task.error}`)
-        }
+      const {data:task} = await getTaskStatus(currentTaskId.value)
+      if (epoch !== progressEpoch) return
+      progress.value = task.progress || 0
+      progressMessage.value = task.message || ''
+      progressDetail.value = task.progress_detail || null
+      if (task.status === 'completed') {
+        const result = await getChapter(currentChapterId.value)
+        if (epoch !== progressEpoch) return
+        chapterData.value = result.data
+        isGenerating.value = false
+        return
       }
+      if (task.status === 'failed') {
+        formError.value = task.error || t('novel.recovery.chapterFailed')
+        isGenerating.value = false
+        await loadProject()
+        return
+      }
+      misses = 0
     } catch (e) {
-      // Continue polling
+      if (epoch !== progressEpoch) return
+      if (e.status === 404 || ++misses >= 3) {
+        progressMessage.value = t('novel.recovery.connection')
+        reconnectNeeded.value = true
+        return
+      }
     }
-  }, 2000)
+    if (epoch === progressEpoch) progressTimer = setTimeout(check, 2000)
+  }
+  check()
+}
+const reconnectNeeded = ref(false)
+const reconnect = async () => {
+  reconnectNeeded.value = false
+  isGenerating.value = false
+  await loadProject()
 }
 
 const resumeChapterTask = async () => {
@@ -486,11 +552,25 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (progressTimer) clearInterval(progressTimer)
-  if (progressResumeTimer) clearInterval(progressResumeTimer)
+  progressEpoch++
 })
 </script>
 
 <style scoped>
+.chapter-shelf { margin:0 0 24px; border:1px solid #dedfdc; border-radius:10px; background:white; overflow:hidden; }
+.shelf-head, .shelf-rows button { display:flex; align-items:center; gap:10px; padding:12px 14px; }
+.shelf-head { background:#f5f6f6; font-size:13px; flex-wrap:wrap; }
+.shelf-head strong { margin-right:auto; font-size:15px; color:#242629; }
+.shelf-head button { color:#303435; background:white; border:1px solid #c7cbd1; border-radius:6px; padding:5px 10px; cursor:pointer; }
+.shelf-head button:disabled { opacity:.5; }
+.shelf-rows { max-height:220px; overflow:auto; }
+.shelf-rows button { text-align:left; color:#242629; font-size:14px; width:100%; background:white; border:none; border-top:1px solid #eee; cursor:pointer; }
+.shelf-rows button:hover,.shelf-head button:hover { background:#fff4ea; }
+.shelf-rows strong { flex:1; min-width:0; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.shelf-rows small { color:#626976; }
+.shelf-rows .unfinished { color:#b33b1d; }
+.request-recommendation { margin-bottom:12px; }
+
 .main-view {
   height: 100vh;
   display: flex;
