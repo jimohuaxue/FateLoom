@@ -114,7 +114,7 @@
   },
   "home": {
     "tagline": "万读通用的多Agent长篇叙事引擎",
-    "version": "/ v0.1 - 预览版",
+    "version": "/ v{version}",
     "heroTitle1": "织命录",
     "heroTitle2": "图谱驱动的多Agent长篇叙事引擎",
     "heroDesc": "即使只有一段文字，{brand} 也能基于其中的现实种子，全自动生成与之对应的至多{agentScale}构成的平行世界。通过上帝视角注入变量，在复杂的群体交互中寻找动态环境下的{optimalSolution}",

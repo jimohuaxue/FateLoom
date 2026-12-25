@@ -1,4 +1,4 @@
-// Loaded only by the disposable benchmark copies. All operations stay on loopback.
+// Loaded only by the disposable Electron test copies. All operations stay on loopback.
 (async () => {
   const $ = selector => document.querySelector(selector)
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms))

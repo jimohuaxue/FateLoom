@@ -4,7 +4,7 @@
 
 ## Windows 备份
 
-在 `FateLoom.exe` 所在目录打开 PowerShell。普通版使用下面的路径，WebView2 试验版请将 `FateLoom` 数据目录名改为 `FateLoom-WebView2-Experimental`。离线工具随程序提供。完整本机备份还可在退出程序后复制整个 `uploads`，包括隐藏文件。
+在 `FateLoom.exe` 所在目录打开 PowerShell。写作版和完整版共用以下数据路径。离线工具随程序提供。完整本机备份还可在退出程序后复制整个 `uploads`，包括隐藏文件。
 
 ```powershell
 $env:FATELOOM_DATA_DIR = Join-Path $env:LOCALAPPDATA 'FateLoom'

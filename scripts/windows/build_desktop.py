@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,13 +11,14 @@ import tomllib
 import urllib.request
 import zipfile
 from stage_web import stage
+from release_assets import desktop_version
 
 ROOT = Path(__file__).resolve().parents[2]
 NPM = shutil.which('npm') or 'npm'
 
 
-def run(*args, cwd=ROOT):
-    subprocess.run(list(map(str,args)),cwd=cwd,check=True)
+def run(*args, cwd=ROOT, env=None):
+    subprocess.run(list(map(str,args)), cwd=cwd, env=env, check=True)
 
 
 def download(url, path, digest, *, fallback=None):
@@ -87,11 +89,12 @@ def install_windows_packages(lock, target):
 
 
 def build(dest, iscc, edition):
+    version = desktop_version()
     dest.mkdir(parents=True,exist_ok=False)
     output=dest/'FateLoom'
     runtime=output/'resources/engine/runtime'
     run(NPM,'ci','--prefix','frontend','--no-fund','--no-audit')
-    run(NPM,'run','build','--prefix','frontend')
+    run(NPM, 'run', 'build', '--prefix', 'frontend', env=dict(os.environ, VITE_FATELOOM_VERSION=version))
     run('uv','python','install','cpython-3.12.16-windows-x86_64-none','--install-dir',dest/'pywin','--no-bin')
     runtime.mkdir(parents=True)
     base=dest/'pywin/cpython-3.12.16-windows-x86_64-none'
@@ -127,7 +130,7 @@ def build(dest, iscc, edition):
     tools=dest/'tools';tools.mkdir()
     shutil.copyfile(ROOT/'scripts/windows/brand.mjs',tools/'brand.mjs')
     run(NPM,'install','--prefix',tools,'--ignore-scripts','--no-save','--no-fund','--no-audit','resedit@3.1.1','pe-library@2.0.3')
-    run('node',tools/'brand.mjs',dest/'electron.exe',ROOT/'frontend/public/favicon.ico',output/'FateLoom.exe')
+    run('node',tools/'brand.mjs',dest/'electron.exe',ROOT/'frontend/public/favicon.ico',output/'FateLoom.exe',version)
     stage(ROOT,output)
     for folder in [output,output/'resources/engine']:
         (folder/'使用说明.txt').write_text((ROOT/'desktop/使用说明.txt').read_text(encoding='utf-8'),encoding='utf-8-sig',newline='\r\n')
@@ -136,7 +139,7 @@ def build(dest, iscc, edition):
             raise RuntimeError(f'Unexpected build input: {f}')
     run(sys.executable,ROOT/'scripts/windows/test_window.py',output/'resources/engine')
     label = 'Writing' if edition == 'writing' else 'Full'
-    shutil.make_archive(str(dest / f'FateLoom-0.1.0-{label}-Windows-x64-Portable'), 'zip', dest, 'FateLoom')
+    shutil.make_archive(str(dest / f'FateLoom-{version}-{label}-Windows-x64-Portable'), 'zip', dest, 'FateLoom')
     download(
         'https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_4/Files/Languages/Unofficial/ChineseSimplified.isl',
         dest / 'zh-src.isl',
@@ -146,7 +149,7 @@ def build(dest, iscc, edition):
     for src,dst in [(ROOT/'installer/windows/desktop.iss',dest/'setup.iss'),(dest/'zh-src.isl',dest/'zh.isl')]:
         dst.write_text(src.read_text(encoding='utf-8-sig'),encoding='utf-8-sig')
     if iscc:
-        run(iscc,'/Q',f'/O{dest}',f'/DStage={output}',f'/DTranslation={dest / "zh.isl"}',dest/'setup.iss')
+        run(iscc,'/Q',f'/O{dest}',f'/DDesktopVersion={version}',f'/DStage={output}',f'/DTranslation={dest / "zh.isl"}',dest/'setup.iss')
     print(output)
 
 

@@ -18,7 +18,9 @@
   ·
   <a href="#快速开始">快速开始</a>
   ·
-  <a href="#windows-exe--安装包">Windows EXE</a>
+  <a href="https://github.com/jimohuaxue/FateLoom/releases/latest/download/FateLoom-Writing-Windows-x64-Setup.exe"><strong>下载 Windows 写作版</strong></a>
+  ·
+  <a href="https://github.com/jimohuaxue/FateLoom/releases/latest">所有版本</a>
   ·
   <a href="./TODO.md">开发计划</a>
   ·
@@ -129,7 +131,7 @@ FateLoom
 - Frontend：Vue 3、Vite、vue-i18n、D3
 - Memory：默认本地 JSON 图谱存储
 - Simulation：CAMEL-OASIS runner
-- Packaging：Docker、PyInstaller、Inno Setup
+- Packaging：Docker、Electron、Inno Setup
 
 ## 快速开始
 
@@ -194,41 +196,16 @@ npm run style:parser:check   # 检查参考书解析能力
 
 ## Windows EXE / 安装包
 
-[下载 Windows 自动构建](https://github.com/jimohuaxue/FateLoom/actions/workflows/windows.yml) · 登录 GitHub，打开成功的运行记录，在 **Artifacts** 中选择 `writing` 写作版或 `full` 完整版。两版均含未签名安装程序、免安装 ZIP、源码和 SHA-256 校验值，保留 14 天。
+**第一次使用？[下载写作版安装程序（Windows x64）](https://github.com/jimohuaxue/FateLoom/releases/latest/download/FateLoom-Writing-Windows-x64-Setup.exe)**。不需要登录 GitHub，也不需要安装 Python、Node.js 或数据库。
 
-**独立窗口版（试用）**：按 [Windows 桌面版构建说明](WINDOWS-DESKTOP.md) 从源码构建。这个版本使用 Electron 和内置 Python，启动时自动选择本地端口，不需要另开浏览器。模型服务需要自行配置。请勿公开包含密钥的 `.env`、日志或作品目录。
+| 选择一个版本 | 安装版 | 免安装版 |
+| --- | --- | --- |
+| 写作版 · 小说创作、审稿、知识图谱、剧情分支 | [下载 EXE](https://github.com/jimohuaxue/FateLoom/releases/latest/download/FateLoom-Writing-Windows-x64-Setup.exe) | [下载 ZIP](https://github.com/jimohuaxue/FateLoom/releases/latest/download/FateLoom-Writing-Windows-x64-Portable.zip) |
+| 完整版 · 另含社交平台推演依赖 | [下载 EXE](https://github.com/jimohuaxue/FateLoom/releases/latest/download/FateLoom-Full-Windows-x64-Setup.exe) | [下载 ZIP](https://github.com/jimohuaxue/FateLoom/releases/latest/download/FateLoom-Full-Windows-x64-Portable.zip) |
 
-**旧版浏览器启动器**：下面的 npm 命令使用 PyInstaller，打包后的程序通过 `127.0.0.1:5003` 打开浏览器。它不是独立窗口版；已知打包问题见 [#1](https://github.com/jimohuaxue/FateLoom/issues/1)。
+双击安装程序，或完整解压 ZIP 后运行 `FateLoom.exe`。两版均使用 Electron，适用于 Windows 10/11 x64。首次打开请在设置中配置自己的模型服务，调用可能收费。两版使用同一书库，请勿同时编辑。升级前退出并[备份作品](docs/BACKUP.md)。
 
-运行数据和设置文件默认保存到：
-
-```text
-%LOCALAPPDATA%\FateLoom
-```
-
-在 Windows 上构建 exe：
-
-```powershell
-npm run build:windows
-```
-
-输出文件：
-
-```text
-backend\dist\FateLoom.exe
-```
-
-使用 Inno Setup 构建安装包：
-
-```powershell
-npm run build:windows:installer
-```
-
-输出文件：
-
-```text
-installer\windows\Output\FateLoom-Setup.exe
-```
+安装程序尚未签名，Windows 可能提示未知发布者。请从[官方发布页](https://github.com/jimohuaxue/FateLoom/releases/latest)下载并核对 [SHA-256](https://github.com/jimohuaxue/FateLoom/releases/latest/download/SHA256SUMS.txt)。[从源码构建与发版](WINDOWS-DESKTOP.md)。
 
 ## PostgreSQL 服务器
 
@@ -240,8 +217,6 @@ curl http://127.0.0.1:3000/api/system/ready
 ```
 
 访问 `http://127.0.0.1:3000`。Waitress 单进程提供页面和 API。主 Compose 的 PostgreSQL 16 仅在内部网络可见。原始素材挂载于 `FATELOOM_UPLOADS_PATH`，默认 `./backend/uploads`。设置卷 `server_settings` 可能含明文密钥。不要在没有身份认证的情况下向公网开放。开发用 `docker-compose.postgres.yml` 独立使用 PostgreSQL 17 和新卷，默认本机端口 `55432`，只在 `admin` 配置下启用 Adminer。不同主版本不要共用卷。
-
-[WebView2 试验版](spikes/webview2/README.md)使用单独的数据目录。
 
 ## 文风控制器安全边界
 

@@ -18,7 +18,9 @@
   ·
   <a href="#quick-start">Quick Start</a>
   ·
-  <a href="#windows-exe--installer">Windows EXE</a>
+  <a href="https://github.com/jimohuaxue/FateLoom/releases/latest/download/FateLoom-Writing-Windows-x64-Setup.exe"><strong>Download for Windows</strong></a>
+  ·
+  <a href="https://github.com/jimohuaxue/FateLoom/releases/latest">All downloads</a>
   ·
   <a href="./TODO.md">Roadmap (中文)</a>
   ·
@@ -129,7 +131,7 @@ Core stack:
 - Frontend: Vue 3, Vite, vue-i18n, D3
 - Memory: local JSON graph storage by default
 - Simulation: CAMEL-OASIS runners
-- Packaging: Docker, PyInstaller, Inno Setup
+- Packaging: Docker, Electron, Inno Setup
 
 ## Quick Start
 
@@ -194,41 +196,16 @@ npm run style:parser:check   # check reference-book parser capabilities
 
 ## Windows EXE / Installer
 
-[Download a Windows build](https://github.com/jimohuaxue/FateLoom/actions/workflows/windows.yml). Sign in to GitHub, open a successful run and choose `writing` or `full` under **Artifacts**. Each bundle includes an unsigned installer, portable ZIP, matching source and SHA-256 checksums. Downloads expire after 14 days.
+**[Download the Writing installer for Windows x64](https://github.com/jimohuaxue/FateLoom/releases/latest/download/FateLoom-Writing-Windows-x64-Setup.exe)**. No GitHub account, Python, Node.js or database installation required.
 
-**Standalone desktop preview:** follow the [Windows build guide](WINDOWS-DESKTOP.md) to build from source. This edition uses Electron and a bundled Python runtime, selects a local port at startup, and runs in its own window. Configure your own model service. Do not publish your `.env`, logs or manuscripts.
+| Choose one edition | Installer | Portable |
+| --- | --- | --- |
+| Writing · drafting, review, knowledge graphs and plot branches | [Download EXE](https://github.com/jimohuaxue/FateLoom/releases/latest/download/FateLoom-Writing-Windows-x64-Setup.exe) | [Download ZIP](https://github.com/jimohuaxue/FateLoom/releases/latest/download/FateLoom-Writing-Windows-x64-Portable.zip) |
+| Full · also includes social simulation dependencies | [Download EXE](https://github.com/jimohuaxue/FateLoom/releases/latest/download/FateLoom-Full-Windows-x64-Setup.exe) | [Download ZIP](https://github.com/jimohuaxue/FateLoom/releases/latest/download/FateLoom-Full-Windows-x64-Portable.zip) |
 
-**Legacy browser launcher:** the npm commands below use PyInstaller and open the browser at `127.0.0.1:5003`. They do not build the standalone window. See [#1](https://github.com/jimohuaxue/FateLoom/issues/1) for known packaging issues.
+Run the installer or extract the entire ZIP and launch `FateLoom.exe`. Both editions use Electron on Windows 10/11 x64. Configure your own model provider in Settings. Usage fees may apply. The editions share a library; avoid concurrent edits and [back up](docs/BACKUP.md) before upgrading.
 
-Runtime data and settings are stored under:
-
-```text
-%LOCALAPPDATA%\FateLoom
-```
-
-Build the executable on Windows:
-
-```powershell
-npm run build:windows
-```
-
-Output:
-
-```text
-backend\dist\FateLoom.exe
-```
-
-Build an installer with Inno Setup:
-
-```powershell
-npm run build:windows:installer
-```
-
-Output:
-
-```text
-installer\windows\Output\FateLoom-Setup.exe
-```
+Unsigned builds may trigger an unknown-publisher warning. Use the [official release](https://github.com/jimohuaxue/FateLoom/releases/latest) and verify [SHA-256](https://github.com/jimohuaxue/FateLoom/releases/latest/download/SHA256SUMS.txt). [Build and release instructions](WINDOWS-DESKTOP.md).
 
 ## PostgreSQL server
 
@@ -240,8 +217,6 @@ curl http://127.0.0.1:3000/api/system/ready
 ```
 
 Open `http://127.0.0.1:3000`. A single Waitress process serves the UI and API. PostgreSQL 16 stays on the internal network. Keep the database, `FATELOOM_UPLOADS_PATH` (default `./backend/uploads`) and `server_settings` volume private. The latter can contain plaintext keys. Require authentication before exposing the app externally. For development, `docker-compose.postgres.yml` uses PostgreSQL 17 with its own volume and loopback port `55432`. Adminer requires the `admin` profile. Never share a data volume across major versions.
-
-The [WebView2 experiment](spikes/webview2/README.md) uses a separate user directory.
 
 ## Style Controller Safety
 

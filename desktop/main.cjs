@@ -50,7 +50,7 @@ function menu() {
       {role:'zoomOut',label:'缩小'},{type:'separator'},{role:'togglefullscreen',label:'全屏'}]},
     {label:'帮助',submenu:[{label:'使用说明',click:()=>shell.openPath(path.join(root,'使用说明.txt'))},
       {label:'打开日志文件夹',click:()=>shell.openPath(logDir)},
-      {label:'关于织命录',click:()=>dialog.showMessageBox(win,{type:'info',icon,title:'关于织命录',message:'织命录 · FateLoom 0.1.0',detail:'Windows x64 试用版\n首次使用请在首页右上角的设置中填写模型地址、模型名称和 API Key。\n\nFateLoom Contributors · AGPL-3.0-only\nBased on MiroFish'})}]}
+      {label:'关于织命录',click:()=>dialog.showMessageBox(win,{type:'info',icon,title:'关于织命录',message:`织命录 · FateLoom ${app.getVersion()}`,detail:'Windows x64 桌面版\n首次使用请在首页右上角的设置中填写模型地址、模型名称和 API Key。\n\nFateLoom Contributors · AGPL-3.0-only\nBased on MiroFish'})}]}
   ]))
 }
 async function launch() {

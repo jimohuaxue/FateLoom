@@ -2,7 +2,7 @@ name: Build and push Docker image
 
 on:
   push:
-    tags: ["*"]
+    tags: ["docker-v*"]
   workflow_dispatch:
 
 permissions:
@@ -33,7 +33,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/mirofish
+          images: ghcr.io/${{ github.repository_owner }}/fateloom
           tags: |
             type=ref,event=tag
             type=sha

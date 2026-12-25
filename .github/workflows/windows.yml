@@ -3,6 +3,7 @@ name: Windows desktop
 on:
   push:
     branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
     inputs:
       edition:
@@ -11,19 +12,19 @@ on:
         required: true
         default: both
         options: [both, writing, full]
-      webview2:
-        description: Also build and test the experimental WebView2 writing package
-        type: boolean
-        default: false
 
 permissions:
   contents: read
 
 concurrency:
   group: windows-desktop-${{ github.event_name }}-${{ github.ref }}-${{ inputs.edition || 'both' }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
 
 jobs:
+  verify:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    uses: ./.github/workflows/test.yml
+
   build:
     name: Windows x64 / ${{ matrix.edition }}
     runs-on: windows-2025
@@ -54,6 +55,10 @@ jobs:
           version: '0.13.16'
           checksum: 340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351
           enable-cache: false
+
+      - name: Require an exact desktop version for release tags
+        if: github.ref_type == 'tag'
+        run: python scripts/windows/release_assets.py "$env:GITHUB_REF_NAME"
 
       - name: Install verified Inno Setup 6.7.4
         shell: pwsh
@@ -98,6 +103,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/windows/test_window.py $engine
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/windows/test_workspace.py $target C:\FLUiTest
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m zipfile -t $portable.FullName
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item -LiteralPath $setup.FullName,$portable.FullName -Destination $out
@@ -120,59 +127,84 @@ jobs:
           retention-days: 14
           overwrite: true
 
-      - name: Build the optional WebView2 writing package
-        if: ${{ inputs.webview2 && matrix.edition == 'writing' }}
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $trial = Join-Path $env:RUNNER_TEMP 'wv2'
-          python -B spikes/webview2/build.py C:\FLBuild\FateLoom $trial
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $engine = "$trial\FateLoom\resources\engine"
-          & "$trial\Checks.exe" $engine
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python scripts/windows/test_window.py $engine
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $out = Join-Path $env:RUNNER_TEMP 'experimental'
-          New-Item -ItemType Directory -Path $out | Out-Null
-          Copy-Item "$trial\FateLoom-WebView2-win-x64.zip" $out
-          Copy-Item "$env:RUNNER_TEMP\downloads\*-Source.zip" $out
-          Get-ChildItem "$out\*.zip" | ForEach-Object { "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() )  $($_.Name)" } | Set-Content "$out\SHA256SUMS.txt" -Encoding ascii
-
-      - name: Compare native writing windows on the same runner
-        if: ${{ inputs.webview2 && matrix.edition == 'writing' }}
-        shell: pwsh
-        timeout-minutes: 10
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $ProgressPreference = 'SilentlyContinue'
-          $runtime = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application"
-          if (!(Test-Path "$runtime\*\msedgewebview2.exe")) {
-            $bootstrapper = Join-Path $env:RUNNER_TEMP 'WebView2Setup.exe'
-            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $bootstrapper -MaximumRetryCount 3
-            $sig = Get-AuthenticodeSignature $bootstrapper
-            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation,') { throw 'Unverified WebView2 installer' }
-            $result = Start-Process $bootstrapper -ArgumentList '/silent','/install' -Wait -PassThru
-            Write-Host "WebView2 installer exited with $($result.ExitCode)"
-          }
-          Get-ChildItem "$runtime\*\msedgewebview2.exe" -ErrorAction SilentlyContinue | ForEach-Object { $_.VersionInfo.ProductVersion }
-          python -m pip install --require-hashes --only-binary=:all: --no-deps -r spikes/webview2/measure-requirements.txt
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python -B -u spikes/webview2/compare_windows.py C:\FLBuild\FateLoom "$env:RUNNER_TEMP\wv2\FateLoom" C:\FLCompare
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Copy-Item C:\FLCompare\comparison.json "$env:RUNNER_TEMP\experimental\comparison.json"
-          '### Windows writing comparison (private commit MiB)' >> $env:GITHUB_STEP_SUMMARY
-          '```json' >> $env:GITHUB_STEP_SUMMARY
-          (Get-Content C:\FLCompare\comparison.json -Raw | ConvertFrom-Json).summary | ConvertTo-Json >> $env:GITHUB_STEP_SUMMARY
-          '```' >> $env:GITHUB_STEP_SUMMARY
-
-      - name: Upload optional WebView2 package and source
-        if: ${{ inputs.webview2 && matrix.edition == 'writing' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  prepare:
+    name: Verify both Electron downloads
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: FateLoom-experimental-WebView2-Windows-x64
-          path: ${{ runner.temp }}/experimental/
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check release provenance
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          python3 scripts/windows/release_assets.py "$GITHUB_REF_NAME"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: FateLoom-*-Windows-x64
+          path: builds
+          digest-mismatch: error
+      - name: Verify checksums, edition, version and source commit
+        run: |
+          python3 scripts/windows/release_assets.py "$GITHUB_REF_NAME" "$GITHUB_SHA" builds public
+          (cd public && sha256sum -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-release
+          path: public/
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: 1
           overwrite: true
+
+  publish:
+    name: Publish tested Windows downloads
+    needs: prepare
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-release
+          path: public
+          digest-mismatch: error
+      - name: Publish only after all checks pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          url="$base/releases/download/$tag"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          (cd public && sha256sum -c SHA256SUMS.txt)
+          cat > notes.md <<EOF
+          **Windows 10 / 11 x64 · Electron** · 只需下载一个文件。无需另装 Python、Node.js 或数据库。
+
+          | 版本 | 安装版 | 免安装版 |
+          | --- | --- | --- |
+          | 写作版 Writing（推荐）· 小说创作、审稿、知识图谱、剧情分支 | [下载安装程序]($url/FateLoom-Writing-Windows-x64-Setup.exe) | [下载 ZIP]($url/FateLoom-Writing-Windows-x64-Portable.zip) |
+          | 完整版 Full · 包含写作功能和社交平台推演依赖 | [下载安装程序]($url/FateLoom-Full-Windows-x64-Setup.exe) | [下载 ZIP]($url/FateLoom-Full-Windows-x64-Portable.zip) |
+
+          安装版双击运行；免安装版请完整解压后运行 **FateLoom.exe**。首次使用请在设置中配置模型服务，不含 API 密钥或模型权重。模型调用可能收费。
+
+          两个版本共用书库，升级前请退出并[备份作品]($base/blob/$tag/docs/BACKUP.md)。新书库默认使用 SQLite，旧文件库不自动迁移。程序未签名，Windows 可能提示未知发布者，请核对[校验值]($url/SHA256SUMS.txt)。
+
+          [对应源码]($url/FateLoom-${tag#v}-Source.zip) · [构建记录]($base/actions/runs/$GITHUB_RUN_ID) · [提交]($base/commit/$GITHUB_SHA)
+          EOF
+          gh release create "$tag" public/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --target "$GITHUB_SHA" --title "织命录 FateLoom $tag · Windows x64" --notes-file notes.md --latest
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > release.json
+          jq -e '(.draft == false) and (.prerelease == false) and (.assets | length == 6)' release.json
+          for asset in public/*; do
+            actual=$(sha256sum "$asset" | cut -d ' ' -f1)
+            jq -e --arg name "${asset##*/}" --arg hash "sha256:$actual" \
+              'any(.assets[]; .name == $name and .digest == $hash and .state == "uploaded")' release.json
+          done
+          jq -r .html_url release.json >> "$GITHUB_STEP_SUMMARY"

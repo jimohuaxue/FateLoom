@@ -1,4 +1,4 @@
-织命录 FateLoom 0.1.0 · Windows 64 位本地试用版
+织命录 FateLoom · Windows 64 位桌面版
 
 适用 Windows 10/11 x64。安装版运行安装程序即可。免安装版请先完整解压到短路径，例如 D:\FateLoom，再双击 FateLoom.exe。不要只拷贝主程序。建议使用本地磁盘并预留 3 GB 可用空间。
 
@@ -13,4 +13,4 @@
 菜单“文件 → 打开作品文件夹”可查看作品。默认路径是 %LOCALAPPDATA%\FateLoom\uploads。fateloom.sqlite3 是作品主库，不能当作缓存删除。请保留 .fateloom-library、数据库和原始素材。设置保存在 %LOCALAPPDATA%\FateLoom\.env，其中可能有明文 API Key，切勿转发。备份前请退出程序，完整复制 uploads（含隐藏文件）。如需跨版本迁移，参阅随附 BACKUP.md。卸载保留数据，重新安装或用免安装版会读取相同的数据目录。
 窗口关闭会停止本地服务。正在生成时请先等任务结束并保存。菜单“帮助”可打开日志目录。遇到缺失 MSVCP140 或 VCRUNTIME140 提示时请安装微软官方 Visual C++ x64 Redistributable：https://aka.ms/vs/17/release/vc_redist.x64.exe 。
 
-这是未进行代码签名的试用版本。请只使用可信来源的文件。许可证、原项目声明、Electron 和 Chromium 许可均随附。项目源码及桌面构建说明见 https://github.com/jimohuaxue/FateLoom 。发行时请一并提供对应版本的源码。
+这是未进行代码签名的版本。请只使用可信来源的文件。许可证、原项目声明、Electron 和 Chromium 许可均随附。项目源码及桌面构建说明见 https://github.com/jimohuaxue/FateLoom 。发行时请一并提供对应版本的源码。

@@ -327,7 +327,7 @@
         <div class="hero-left">
           <div class="tag-row">
             <span class="orange-tag">{{ $t('home.tagline') }}</span>
-            <span class="version-text">{{ $t('home.version') }}</span>
+            <span class="version-text">{{ $t('home.version', { version: appVersion }) }}</span>
           </div>
 
           <h1 class="main-title">
@@ -702,6 +702,9 @@ import { getSettings, saveSettings, fetchModels } from '../api/settings'
 import { getCapabilities, getSystemStatus } from '../api/system'
 import { deleteNovelProject, listNovelProjects } from '../api/novel'
 
+import { version as frontendVersion } from '../../package.json'
+
+const appVersion = import.meta.env.VITE_FATELOOM_VERSION || frontendVersion
 const router = useRouter()
 const { t, te } = useI18n()
 
