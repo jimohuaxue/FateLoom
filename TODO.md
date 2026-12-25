@@ -5,7 +5,8 @@
 ## P0 · 发布下个 Windows 版本前
 
 - [ ] **在 Windows 10 / 11 x64 上验收安装与升级。** 用不装 Python、Node、Docker 的普通账户，测试安装版、免安装版、中文用户名和含空格路径。导入一份中文素材，改稿后关窗再开，升级后对比正文、暂存稿和版本记录。卸载保留作品，退出不残留后台进程。记录系统版本和失败日志，日志先脱敏。
-- [ ] **为 [#1](https://github.com/jimohuaxue/FateLoom/issues/1) 增加桌面端中断测试。** 在图谱、角色卡、叙事配置、章节重生成各阶段强制退出再重开。检查错误提示和重试目标；点击前模型请求数应为零，重试不能覆盖已保存正文。
+- [x] **为 [#1](https://github.com/jimohuaxue/FateLoom/issues/1) 增加桌面端中断测试。** [写作版](https://github.com/jimohuaxue/FateLoom/actions/runs/51793184332/job/160119078926)和[完整版](https://github.com/jimohuaxue/FateLoom/actions/runs/51793184332/job/160122982673)已在 Windows Server 2025 运行器上验证。测试使用独立书库和模拟模型，在图谱、角色卡（50%）、叙事配置、章节重生成进行中强制退出。重开后点击前没有模型请求，四个按钮各自只重试对应环节，正文、历史版本、另一章暂存稿与角色目标均保留。[双数据库回归](https://github.com/jimohuaxue/FateLoom/actions/runs/51793188519)覆盖 SQLite 和 PostgreSQL。
+- [ ] **定位完整版偶发重开失败。** [第一次运行](https://github.com/jimohuaxue/FateLoom/actions/runs/51793184332/job/160119078677)在正常保存后第二次启动出现 `Error` 窗口，70 秒内未进入首页，尚未开始强退测试。相同提交 `90f7696` 在另一台运行器通过。后续应为隔离测试补充脱敏启动诊断，并在 Windows 10 / 11 上重复验证。
 - [ ] **把模型密钥移出明文配置。** Windows 优先使用系统凭据管理器。旧配置迁移需先验证新存储可读，再由用户确认清理。检查日志、诊断包、工作流产物和安装包，制作不含凭据的测试样本验证发布检查能拦截误打包。
 - [x] **[离线备份与恢复](docs/BACKUP.md)。** 写作库可在文件、SQLite 和 PostgreSQL 间迁移。备份不含 `.env` 和日志，恢复到新目录。
 - [x] **隔离 Windows 与镜像发版。** 桌面标签只发布两版 Electron 安装程序、免安装包、源码与校验值。独立 Docker 标签不参与桌面发版。
