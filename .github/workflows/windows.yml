@@ -1,0 +1,117 @@
+name: Windows desktop
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: Windows x64 edition
+        type: choice
+        required: true
+        default: both
+        options: [both, writing, full]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-desktop-${{ github.event_name }}-${{ github.ref }}-${{ inputs.edition || 'both' }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  build:
+    name: Windows x64 / ${{ matrix.edition }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: ${{ fromJSON(inputs.edition == 'writing' && '["writing"]' || inputs.edition == 'full' && '["full"]' || '["writing","full"]') }}
+    env:
+      EDITION: ${{ matrix.edition }}
+      PYTHONUTF8: '1'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.16'
+          checksum: 340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351
+          enable-cache: false
+
+      - name: Install verified Inno Setup 6.7.4
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          $target = Join-Path $env:RUNNER_TEMP 'InnoSetup'
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $installer -MaximumRetryCount 3
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') {
+            throw 'Inno Setup checksum mismatch'
+          }
+          $process = Start-Process $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$target`"") -PassThru -Wait
+          if ($process.ExitCode -ne 0 -or !(Test-Path "$target\ISCC.exe")) { throw "Inno Setup installation failed ($($process.ExitCode))" }
+
+      - name: Build portable ZIP and installer, then run the bundled server tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          uv lock --check --directory backend
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/windows/build_desktop.py C:\FLBuild --edition $env:EDITION --iscc "$env:RUNNER_TEMP\InnoSetup\ISCC.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Test a fresh installation and prepare downloads
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'downloads'
+          $target = 'C:\FL Test'
+          New-Item -ItemType Directory -Path $out | Out-Null
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          $label = if ($env:EDITION -eq 'writing') { 'Writing' } else { 'Full' }
+          $base = "FateLoom-$version-$label-Windows-x64"
+          $setup = Get-Item "C:\FLBuild\$base-Setup.exe"
+          $portable = Get-Item "C:\FLBuild\$base-Portable.zip"
+          $process = Start-Process $setup.FullName -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$target`"") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer exited with $($process.ExitCode)" }
+          $engine = "$target\resources\engine"
+          if (!(Test-Path "$target\FateLoom.exe") -or !(Test-Path "$engine\runtime\python.exe")) { throw 'Incomplete installation' }
+          & "$engine\runtime\python.exe" -I -B -X utf8 -c "import fitz,sqlite3; print('PDF and SQLite',fitz.VersionBind,sqlite3.sqlite_version)"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/windows/test_window.py $engine
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m zipfile -t $portable.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath $setup.FullName,$portable.FullName -Destination $out
+          git archive --format=zip --prefix=FateLoom/ --output="$out\FateLoom-$version-Source.zip" HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $files = Get-ChildItem $out -File | Sort-Object Name
+          if ($files.Count -ne 3) { throw 'Incomplete download bundle' }
+          $files | ForEach-Object { "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() )  $($_.Name)" } | Set-Content "$out\SHA256SUMS.txt" -Encoding ascii
+          "### $base (unsigned)" >> $env:GITHUB_STEP_SUMMARY
+          "Source commit $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
+          Get-Content "$out\SHA256SUMS.txt" | ForEach-Object { "- ``$_``" >> $env:GITHUB_STEP_SUMMARY }
+
+      - name: Upload tested Windows files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FateLoom-${{ matrix.edition }}-Windows-x64
+          path: ${{ runner.temp }}/downloads/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+          overwrite: true

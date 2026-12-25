@@ -193,6 +193,8 @@ npm run style:parser:check   # check reference-book parser capabilities
 
 ## Windows EXE / Installer
 
+[Download a Windows build](https://github.com/jimohuaxue/FateLoom/actions/workflows/windows.yml). Sign in to GitHub, open a successful run and choose `writing` or `full` under **Artifacts**. Each bundle includes an unsigned installer, portable ZIP, matching source and SHA-256 checksums. Downloads expire after 14 days.
+
 **Standalone desktop preview:** follow the [Windows build guide](WINDOWS-DESKTOP.md) to build from source. This edition uses Electron and a bundled Python runtime, selects a local port at startup, and runs in its own window. Configure your own model service. Do not publish your `.env`, logs or manuscripts.
 
 **Legacy browser launcher:** the npm commands below use PyInstaller and open the browser at `127.0.0.1:5003`. They do not build the standalone window. See [#1](https://github.com/jimohuaxue/FateLoom/issues/1) for known packaging issues.

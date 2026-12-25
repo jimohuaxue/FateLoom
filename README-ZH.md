@@ -193,6 +193,8 @@ npm run style:parser:check   # 检查参考书解析能力
 
 ## Windows EXE / 安装包
 
+[下载 Windows 自动构建](https://github.com/jimohuaxue/FateLoom/actions/workflows/windows.yml) · 登录 GitHub，打开成功的运行记录，在 **Artifacts** 中选择 `writing` 写作版或 `full` 完整版。两版均含未签名安装程序、免安装 ZIP、源码和 SHA-256 校验值，保留 14 天。
+
 **独立窗口版（试用）**：按 [Windows 桌面版构建说明](WINDOWS-DESKTOP.md) 从源码构建。这个版本使用 Electron 和内置 Python，启动时自动选择本地端口，不需要另开浏览器。模型服务需要自行配置。请勿公开包含密钥的 `.env`、日志或作品目录。
 
 **旧版浏览器启动器**：下面的 npm 命令使用 PyInstaller，打包后的程序通过 `127.0.0.1:5003` 打开浏览器。它不是独立窗口版；已知打包问题见 [#1](https://github.com/jimohuaxue/FateLoom/issues/1)。

@@ -8,6 +8,12 @@
 - 使用 Electron 45.8.2、CPython 3.12.16 和仓库的 `backend/uv.lock`。默认写作版不包含 CAMEL、OASIS 和 PyTorch；完整版包含这些依赖，不捆绑模型权重或服务商密钥。需要可用的 OpenAI 兼容服务才能调用模型。数据目录 `%LOCALAPPDATA%\FateLoom`，与安装目录分离。程序会启动本地子进程，使用 127.0.0.1 临时端口，只向本窗口的同源请求开放接口。退出后通过管道 EOF 关闭服务。可选 PostgreSQL 没有默认启用。
 - 试用版实现了 Electron 菜单、启动画面、窗口内配置入口。关闭窗口前请先等待写作或模拟任务完成。不同安装实例共用一份用户数据，升级前请做好备份。
 
+## 从 GitHub Actions 下载
+
+推送到 `main` 后，[Windows desktop](https://github.com/jimohuaxue/FateLoom/actions/workflows/windows.yml) 会并行构建两个 x64 版本。也可在该页面点 **Run workflow**，选择 `both`、`writing` 或 `full`。
+
+登录 GitHub，在成功的运行记录下方找到 **Artifacts**。选 `FateLoom-writing-Windows-x64` 或 `FateLoom-full-Windows-x64`，解压后可见安装程序、免安装 ZIP、同一提交的源码 ZIP 和 `SHA256SUMS.txt`。构建产物保留 14 天，未经代码签名。请对照该次运行摘要中的 SHA-256 值核验下载。工作流使用临时目录测试安装和后端重启，不调用付费模型，也不发布 Release。
+
 ## 从源码重新构建
 
 请从干净目录构建，不要放入 `.env`、本地素材、密钥或用户数据。工具要求：Python 3.12、uv、Node 22+ 和 npm。建议将构建目录放在较短的路径，并保证至少 6 GB 余量。由 `build_desktop.py` 调用 `uv` 解析锁定的 Windows 依赖、编译前端、准备 Python、验证 Electron 下载、写入图标、运行冒烟测试并创建 ZIP。若需要安装包，可使用 Inno Setup 6.7.4 的 `ISCC.exe`。在仓库根目录的 PowerShell 中执行：
