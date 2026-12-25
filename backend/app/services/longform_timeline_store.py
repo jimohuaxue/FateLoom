@@ -143,7 +143,7 @@ class LongformTimelineStore:
             conn = cls._connect()
             if not conn:
                 return False
-            conn.autocommit = True
+            conn.autocommit = False
             with conn.cursor() as cur:
                 cur.execute(
                     f"DELETE FROM {cls.TABLE_NAME} WHERE project_id = %s AND chapter_id = %s",
@@ -189,8 +189,11 @@ class LongformTimelineStore:
                             event.get("created_at"),
                         ),
                     )
+            conn.commit()
             return True
         except Exception as exc:
+            if conn is not None and not conn.closed:
+                conn.rollback()
             logger.warning(f"写入 PostgreSQL 时间线失败，回退文件存储: {exc}")
             return False
         finally:

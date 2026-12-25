@@ -1,0 +1,7 @@
+﻿织命录 · FateLoom WebView2 实验版
+
+请完整解压后运行 FateLoom.exe。需要 Windows x64、.NET Framework 4.8 和近期的 Microsoft Edge WebView2 Evergreen Runtime。缺少运行时时请从微软官网手动安装，本程序不会自动安装。
+
+本版本单独保存数据，目录为 %LOCALAPPDATA%\FateLoom-WebView2-Experimental。作品存放在 uploads 子目录，启动日志位于 logs。不会迁移其他版本的作品或设置。新库默认使用 SQLite。退出后完整备份 uploads 目录，迁移方法见 BACKUP.md。
+
+请从首页设置模型服务。调用外部模型可能产生费用。请等待写作完成后再关闭窗口。此为未签名实验版，请保留备份。

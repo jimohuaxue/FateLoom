@@ -4,7 +4,8 @@ from pathlib import Path
 
 from ...models import (ChapterManager, ChapterStatus, NovelProjectManager, NovelProjectStatus,
                        TaskManager, TaskStatus)
-from ...utils.atomic_io import atomic_write_json, path_lock
+from ...writing_store import locked as path_lock
+from ...writing_store import atomic_write_json
 
 
 STAGES = {

@@ -2,9 +2,10 @@
 
 from datetime import datetime
 from functools import wraps
-from ...utils.atomic_io import path_lock
+from ...writing_store import locked as path_lock
 from .recovery import chapter_path, draft_path, reopen_chapter
 
+from ... import writing_store as library
 from .utils import *  # noqa: F403, F401
 from . import utils as _novel_utils
 from .schemas import (
@@ -86,7 +87,7 @@ def get_chapter(chapter_id: str):
 
 def _read_draft(chapter_id):
     path = draft_path(chapter_id)
-    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else None
+    return json.loads(library.read_text(path)) if library.exists(path) else None
 
 
 def _conflict(key='draftConflict'):
@@ -100,13 +101,14 @@ def _require_idle_chapter(operation):
             chapter = reopen_chapter(chapter_id)
             if chapter and chapter.get('generation_task_id'):
                 return _conflict('busy')
-            if chapter and draft_path(chapter_id).exists():
+            if chapter and library.exists(draft_path(chapter_id)):
                 return _conflict()
             return operation(chapter_id, **kwargs)
     return checked
 
 
 @novel_bp.route('/chapter/<chapter_id>/draft', methods=['GET', 'PUT', 'DELETE'])
+@library.atomic_route
 def recovery_draft(chapter_id):
     """One recovery copy per chapter, separate from canonical text and snapshots."""
     with path_lock(chapter_path(chapter_id)):
@@ -126,7 +128,7 @@ def recovery_draft(chapter_id):
             return _conflict()
         path = draft_path(chapter_id)
         if request.method == 'DELETE':
-            path.unlink(missing_ok=True)
+            library.remove(path)
             return jsonify(success=True)
         if chapter.get('generation_task_id'):
             return _conflict('busy')
@@ -142,6 +144,7 @@ def recovery_draft(chapter_id):
 
 
 @novel_bp.route('/chapter/<chapter_id>', methods=['PUT'])
+@library.atomic_route
 def update_chapter(chapter_id: str):
     """Save the author's changes, checking the revision under the same lock."""
     schema, error = parse_json_payload(ChapterUpdateRequest, request.get_json(silent=True) or {})
@@ -174,11 +177,12 @@ def update_chapter(chapter_id: str):
         if changed:
             chapter_repo.save_structured_markdown(chapter_id, chapter)
         if uses_drafts and schema.draft_saved_at:
-            draft_path(chapter_id).unlink(missing_ok=True)
+            library.remove(draft_path(chapter_id))
         return jsonify(success=True, data=chapter)
 
 
 @novel_bp.route('/chapter/<chapter_id>', methods=['DELETE'])
+@library.atomic_route
 def delete_chapter(chapter_id: str):
     """删除章节，并从所属小说项目的章节索引中移除。"""
     try:
@@ -203,6 +207,13 @@ def delete_chapter(chapter_id: str):
         if not success:
             return jsonify({"success": False, "error": f"章节 {chapter_id} 不存在"}), 404
 
+        if library.current:
+            timeline_repo.append_chapter_events(project_id, chapter, [])
+            state = project.get('narrative_state') or {}
+            events = _novel_utils._normalize_timeline_events(state.get('timeline'))
+            remaining = [e for e in events if not isinstance(e, dict) or e.get('chapter_id') != chapter_id]
+            if len(events) != len(remaining):
+                project = project_repo.update_narrative_state(project_id, {**state, 'timeline': remaining})
         project_chapters = project.get('chapters') or []
         if chapter_id in project_chapters:
             project['chapters'] = [cid for cid in project_chapters if cid != chapter_id]
@@ -258,6 +269,7 @@ def diff_chapter_version(chapter_id: str, version_id: str):
 
 
 @novel_bp.route('/chapter/<chapter_id>/version/<version_id>/restore', methods=['POST'])
+@library.atomic_route
 @_require_idle_chapter
 def restore_chapter_version(chapter_id: str, version_id: str):
     """将章节正文/标题/摘要回滚到指定版本。"""
@@ -272,6 +284,7 @@ def restore_chapter_version(chapter_id: str, version_id: str):
 
 
 @novel_bp.route('/chapter/<chapter_id>/confirm-state', methods=['POST'])
+@library.atomic_route
 @_require_idle_chapter
 def confirm_narrative_state(chapter_id: str):
     """确认并写回叙事状态更新（§14.3: 状态写回需人工确认）"""
@@ -302,6 +315,9 @@ def confirm_narrative_state(chapter_id: str):
 
         if merge_strategy == 'replace':
             updated_state = state_update
+            if library.current:
+                events = _novel_utils._normalize_timeline_events(state_update.get('timeline'))
+                updated_state = {**state_update, 'timeline': timeline_repo._normalize_chapter_events(chapter, events)}
         else:
             new_timeline = _novel_utils._normalize_timeline_events(state_update.get('timeline', []))
 
@@ -320,7 +336,11 @@ def confirm_narrative_state(chapter_id: str):
             merged_foreshadowing = list(foreshadowing_map.values())
 
             merged_relationships = {**current_state.get('relationships', {}), **state_update.get('relationships', {})}
-            merged_timeline = current_state.get('timeline', []) + new_timeline
+            previous_events = _novel_utils._normalize_timeline_events(current_state.get('timeline'))
+            if library.current:
+                previous_events = [e for e in previous_events if not isinstance(e, dict) or e.get('chapter_id') != chapter_id]
+                new_timeline = timeline_repo._normalize_chapter_events(chapter, new_timeline)
+            merged_timeline = previous_events + new_timeline
 
             updated_state = {
                 "character_states": merged_characters,
@@ -356,12 +376,16 @@ def confirm_narrative_state(chapter_id: str):
         chapter_repo.save_structured_markdown(chapter_id, chapter)
 
         try:
-            timeline_repo.append_chapter_events(
-                project_id=project_id,
-                chapter=chapter,
-                timeline_events=_novel_utils._normalize_timeline_events(state_update.get('timeline', [])),
-            )
+            if library.current and merge_strategy == 'replace':
+                timeline_repo.replace_state(project_id, [])
+            incoming = _novel_utils._normalize_timeline_events(state_update.get('timeline'))
+            if library.current:
+                incoming = [e for e in updated_state['timeline']
+                            if isinstance(e, dict) and e.get('chapter_id') == chapter_id]
+            timeline_repo.append_chapter_events(project_id, chapter, incoming)
         except Exception as timeline_error:
+            if library.current:
+                raise
             logger.warning(f"长篇时间线数据库写入失败，已跳过: {timeline_error}")
 
         return jsonify({
@@ -435,23 +459,20 @@ def list_chapter_checkpoints(chapter_id: str):
         )
 
         checkpoint_history = []
-        if os.path.isdir(checkpoint_root):
-            for entry in os.scandir(checkpoint_root):
-                if not entry.is_file(follow_symlinks=False):
-                    continue
-                if not entry.name.startswith('manifest_') or not entry.name.endswith('.json'):
-                    continue
+        for entry in library.paths(checkpoint_root):
+            if not entry.name.startswith('manifest_') or not entry.name.endswith('.json'):
+                continue
 
-                try:
-                    with open(entry.path, 'r', encoding='utf-8') as f:
-                        manifest = json.load(f)
-                except Exception:
-                    continue
+            try:
+                with library.reader(str(entry)) as f:
+                    manifest = json.load(f)
+            except Exception:
+                continue
 
-                if not _novel_utils._is_manifest_for_chapter(manifest, chapter_id):
-                    continue
+            if not _novel_utils._is_manifest_for_chapter(manifest, chapter_id):
+                continue
 
-                checkpoint_history.append(_novel_utils._checkpoint_summary(manifest, entry.path, chapter))
+            checkpoint_history.append(_novel_utils._checkpoint_summary(manifest, str(entry), chapter))
 
         checkpoint_history.sort(
             key=lambda item: (item.get('created_at', ''), item.get('checkpoint_id', '')),
@@ -496,10 +517,10 @@ def get_chapter_checkpoint_diff(chapter_id: str):
         diff_abs = _novel_utils._resolve_checkpoint_path(diff_path, checkpoint_root)
         if not diff_abs:
             return jsonify({"success": False, "error": "非法 diff 路径"}), 400
-        if not os.path.exists(diff_abs):
+        if not library.exists(diff_abs):
             return jsonify({"success": False, "error": "diff 文件不存在"}), 404
 
-        with open(diff_abs, 'r', encoding='utf-8') as f:
+        with library.reader(diff_abs) as f:
             diff_content = f.read()
 
         return jsonify({
@@ -540,10 +561,10 @@ def get_chapter_checkpoint_diff_by_id(chapter_id: str, checkpoint_id: str):
         diff_path = _novel_utils._resolve_checkpoint_path(manifest.get('diff', ''), checkpoint_root)
         if not diff_path:
             return jsonify({"success": False, "error": "非法 diff 路径"}), 400
-        if not os.path.exists(diff_path):
+        if not library.exists(diff_path):
             return jsonify({"success": False, "error": "diff 文件不存在"}), 404
 
-        with open(diff_path, 'r', encoding='utf-8') as f:
+        with library.reader(diff_path) as f:
             diff_content = f.read()
 
         return jsonify({
@@ -564,6 +585,7 @@ def get_chapter_checkpoint_diff_by_id(chapter_id: str, checkpoint_id: str):
 
 
 @novel_bp.route('/chapter/<chapter_id>/rollback-state', methods=['POST'])
+@library.atomic_route
 @_require_idle_chapter
 def rollback_narrative_state(chapter_id: str):
     """兼容章节页旧入口：默认回滚到当前章节 checkpoint 的 before 状态。"""
@@ -586,6 +608,7 @@ def rollback_narrative_state(chapter_id: str):
             return jsonify(error), 400
         data = model_to_payload(schema)
         data.setdefault('target_version', 'before')
+        from .checkpoints import rollback_project_checkpoint
         with current_app.test_request_context(json=data):
             return rollback_project_checkpoint(project_id, checkpoint_id)
 
@@ -599,15 +622,16 @@ def download_chapter(chapter_id: str):
     """下载章节Markdown文件"""
     try:
         md_path = os.path.join(chapter_repo.chapter_dir(chapter_id), 'full_chapter.md')
-        if not os.path.exists(md_path):
+        if not library.exists(md_path):
             chapter = chapter_repo.get(chapter_id)
             if chapter and chapter.get('draft_text'):
                 chapter_repo.save_structured_markdown(chapter_id, chapter)
             else:
                 return jsonify({"success": False, "error": "章节内容不存在"}), 404
 
+        from io import BytesIO
         return send_file(
-            md_path,
+            BytesIO(library.read_text(md_path).encode('utf-8')),
             as_attachment=True,
             download_name=f"chapter_{chapter_id}.md"
         )

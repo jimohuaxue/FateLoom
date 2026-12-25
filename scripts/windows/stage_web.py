@@ -10,11 +10,13 @@ def stage(root, dest):
     for folder in ['backend/app', 'backend/scripts', 'backend/migrations', 'locales', 'frontend/dist']:
         shutil.copytree(root / folder, target / folder, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '*.env', '*.log', 'AGENTS.md'))
-    shutil.copy2(root / 'backend/window_server.py', target / 'backend')
+    for name in ('window_server.py', 'library.py'):
+        shutil.copy2(root / 'backend' / name, target / 'backend')
     entry = target / 'frontend/dist/index.html'
     html = entry.read_text(encoding='utf-8')
     html = re.sub(r'\s*<link [^>]*https://fonts\.[^>]+>', '', html)
     entry.write_text(html, encoding='utf-8')
+    shutil.copy2(root / 'docs/BACKUP.md', dest / 'BACKUP.md')
     for name in ['NOTICE', 'LICENSE']:
         shutil.copy2(root / name, dest / (name + '.txt'))
     for name in ['main.cjs','package.json','splash.html']:

@@ -21,3 +21,13 @@ frontend/dist
 frontend/.vite
 
 backend/uploads
+**/uploads
+**/uploads-*
+**/.fateloom-library
+**/FateLoom-backups
+**/.env*
+**/*.sqlite3*
+**/*.db
+**/logs
+**/*.log
+spikes

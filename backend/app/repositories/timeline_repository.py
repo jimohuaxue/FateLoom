@@ -1,10 +1,6 @@
-"""Timeline repository boundary.
-
-本类是长篇时间线的存储边界：
-- 文件 JSON 仍作为本地可读兜底，保证数据库不可用时项目可运行；
-- PostgreSQL 作为优先读取源，承接后续可查询/可索引的 timeline database。
+"""SQL libraries use one transactional timeline. The legacy file adapter
+retains the previous optional PostgreSQL mirror for existing installations.
 """
-
 from __future__ import annotations
 
 import json
@@ -14,7 +10,8 @@ from typing import Any
 
 from ..models.novel_project import NovelProjectManager
 from ..services.longform_timeline_store import LongformTimelineStore
-from ..utils.atomic_io import atomic_write_json
+from .. import writing_store as library
+from ..writing_store import atomic_write_json
 from ..utils.logger import get_logger
 
 
@@ -22,16 +19,7 @@ logger = get_logger("fateloom.repositories.timeline")
 
 
 class TimelineRepository:
-    """长篇时间线存储门面。
-
-    写入采用 file + PostgreSQL 双写：
-    1. 先写文件，保住数据库不可用时的最小可用性；
-    2. 再写 PostgreSQL，失败只降级，不影响主流程。
-
-    读取采用 PostgreSQL first：
-    1. PostgreSQL 有数据时直接返回；
-    2. PostgreSQL 不可用或无数据时回退文件。
-    """
+    """Keep event projections and search entries in the selected store."""
 
     def append_chapter_events(
         self,
@@ -42,6 +30,10 @@ class TimelineRepository:
         chapter_id = str(chapter.get("chapter_id") or "")
         normalized_events = self._normalize_chapter_events(chapter=chapter, timeline_events=timeline_events)
 
+        if library.current:
+            with library.transaction():
+                self._replace_chapter_events_file(project_id, chapter_id, normalized_events)
+            return normalized_events
         self._replace_chapter_events_file(
             project_id=project_id,
             chapter_id=chapter_id,
@@ -55,6 +47,8 @@ class TimelineRepository:
         return normalized_events
 
     def get_project_events(self, project_id: str) -> list[dict[str, Any]]:
+        if library.current:
+            return self._read_file_events(project_id)
         try:
             postgres_events = LongformTimelineStore.fetch_project_events(project_id)
             if postgres_events:
@@ -63,6 +57,12 @@ class TimelineRepository:
             logger.warning(f"读取 PostgreSQL 时间线失败，回退文件存储: {exc}")
 
         return self._read_file_events(project_id)
+
+    @classmethod
+    def replace_state(cls, project_id, events):
+        """Restore the timeline and its search terms in the same transaction as the state."""
+        normalized = [event for item in events if (event := cls._coerce_event_payload(item))]
+        atomic_write_json(cls._timeline_db_path(project_id), normalized)
 
     @classmethod
     def _timeline_db_path(cls, project_id: str) -> str:
@@ -75,6 +75,9 @@ class TimelineRepository:
     @classmethod
     def _read_file_events(cls, project_id: str) -> list[dict[str, Any]]:
         db_path = cls._timeline_db_path(project_id)
+        if library.current:
+            stored = library.current.get(library.current.key(db_path))
+            return json.loads(stored) if stored is not None else []
         if not os.path.exists(db_path):
             return []
 

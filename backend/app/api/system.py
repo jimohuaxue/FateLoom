@@ -7,11 +7,20 @@ from openai import OpenAI
 
 from . import system_bp
 from ..config import Config
+from .. import writing_store
 from ..services.capabilities import social_simulation_available
 from ..services.longform_timeline_store import LongformTimelineStore
 
 
 def _database_status():
+    db = writing_store.current
+    if db:
+        try:
+            with db.transaction(write=False):
+                db.query('SELECT 1 FROM fl_documents LIMIT 1')
+            return {'connected': True, 'label': db.engine, 'message': 'Library database connected'}
+        except Exception:
+            return {'connected': False, 'label': db.engine, 'message': 'Library database unavailable'}
     if not getattr(Config, "TIMELINE_DATABASE_URL", ""):
         return {
             "connected": False,
@@ -97,3 +106,14 @@ def get_system_status():
 def get_capabilities():
     """Fast local check, independent of database and model API availability."""
     return jsonify(success=True, data={'social_simulation': social_simulation_available()})
+
+
+@system_bp.get('/ready')
+def readiness():
+    """Database readiness for service orchestration. Never contact model providers."""
+    if writing_store.current is None:
+        return jsonify(status='ok', storage='files')
+    status = _database_status()
+    if status['connected']:
+        return jsonify(status='ok', storage=status['label'])
+    return jsonify(status='unavailable', storage=status['label']), 503

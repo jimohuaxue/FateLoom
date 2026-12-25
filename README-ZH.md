@@ -148,7 +148,7 @@ npm run setup:all
 
 默认是写作版：支持素材导入、知识图谱、角色卡、章节、审稿、剧情分支与导出，不安装 CAMEL、OASIS 或 PyTorch。需要社交平台推演时，另运行 `npm run setup:simulation`，再启动 `npm run dev`。只用 Python 时在 `backend/` 运行 `uv sync --locked --extra simulation`，或使用 `requirements-simulation.txt`。`uv sync --locked` 可切回写作版；切换前请先停止服务。Docker 镜像仍包含推演组件。
 
-小说书库支持搜索人物名、章节标题、已保存正文和时间线。首次输入关键词会建立本地 SQLite 索引，之后按文件变化更新。`uploads/novel_projects/.library-v1.sqlite3` 含可读的作品内容，请勿公开；停机删除该文件即可在下次搜索时重建。原 JSON / Markdown 和暂存稿不会被索引写入覆盖。
+新桌面书库默认使用 SQLite，原有文件库继续按原格式运行。检索范围包括人物名、章节标题、已保存正文和时间线，不含恢复草稿。`uploads/fateloom.sqlite3` 是主库，请勿删除。参阅[离线备份、迁移与回滚](docs/BACKUP.md)。
 
 ### 配置
 
@@ -166,7 +166,8 @@ LLM_MODEL_NAME=qwen-plus
 FLASK_PORT=5003
 SECRET_KEY=change-me-to-a-random-secret
 
-# 可选。设为 none 时使用文件兜底。
+# 新库使用 SQLite。仅旧文件模式支持独立时间线。
+FATELOOM_STORAGE=auto
 TIMELINE_DATABASE_URL=none
 ```
 
@@ -229,13 +230,18 @@ npm run build:windows:installer
 installer\windows\Output\FateLoom-Setup.exe
 ```
 
-## 可选 PostgreSQL 时间线
+## PostgreSQL 服务器
 
-默认项目状态和图谱记忆基于文件持久化。PostgreSQL 只用于可选的长篇时间线工作流。
+新部署先复制 `.env.docker.example` 为 `.env`，设置独立的 `POSTGRES_PASSWORD` 和 `SECRET_KEY`。不要覆盖已有配置。默认安装完整推演依赖，设置 `FATELOOM_EDITION=writing` 可只装写作版。已有数据请先按[迁移说明](docs/BACKUP.md)备份并导入新库。旧 PostgreSQL 时间线不会自动合并。
 
-```bash
-docker compose -f docker-compose.postgres.yml up -d
+```sh
+docker compose up -d --build --wait
+curl http://127.0.0.1:3000/api/system/ready
 ```
+
+访问 `http://127.0.0.1:3000`。Waitress 单进程提供页面和 API。主 Compose 的 PostgreSQL 16 仅在内部网络可见。原始素材挂载于 `FATELOOM_UPLOADS_PATH`，默认 `./backend/uploads`。设置卷 `server_settings` 可能含明文密钥。不要在没有身份认证的情况下向公网开放。开发用 `docker-compose.postgres.yml` 独立使用 PostgreSQL 17 和新卷，默认本机端口 `55432`，只在 `admin` 配置下启用 Adminer。不同主版本不要共用卷。
+
+[WebView2 试验版](spikes/webview2/README.md)使用单独的数据目录。
 
 ## 文风控制器安全边界
 

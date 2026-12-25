@@ -6,11 +6,11 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-fateloom}
       POSTGRES_USER: ${POSTGRES_USER:-fateloom}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-example}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:${FATELOOM_PG_PORT:-55432}:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - standalone_pg17_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-fateloom} -d $${POSTGRES_DB:-fateloom}"]
       interval: 5s
@@ -19,13 +19,14 @@ services:
       start_period: 10s
 
   adminer:
+    profiles: [admin]
     image: adminer
     restart: always
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "7899:8080"
+      - "127.0.0.1:7899:8080"
 
 volumes:
-  postgres_data:
+  standalone_pg17_data:

@@ -1,13 +1,10 @@
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: fateloom-postgres
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-fateloom}
       POSTGRES_USER: ${POSTGRES_USER:-fateloom}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fateloom}
-    ports:
-      - "5433:5432"
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -22,8 +19,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        FATELOOM_EDITION: ${FATELOOM_EDITION:-full}
     image: fateloom:latest
-    container_name: fateloom
     env_file:
       - path: .env
         required: false
@@ -31,22 +29,33 @@ services:
       FLASK_HOST: 0.0.0.0
       FLASK_PORT: 5003
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:3001}
-      TIMELINE_DATABASE_URL: ${TIMELINE_DATABASE_URL:-postgresql://fateloom:fateloom@postgres:5432/fateloom}
+      FATELOOM_STORAGE: postgres
+      FATELOOM_DATA_DIR: /app/runtime
+      FATELOOM_UPLOAD_FOLDER: /app/backend/uploads
+      LOCAL_GRAPH_DIR: ""
+      FATELOOM_DATABASE_URL: "host=postgres port=5432"
+      PGDATABASE: ${POSTGRES_DB:-fateloom}
+      PGUSER: ${POSTGRES_USER:-fateloom}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      TIMELINE_DATABASE_URL: none
+      FLASK_DEBUG: "false"
     depends_on:
       postgres:
         condition: service_healthy
     ports:
-      - "3000:3000"
-      - "5003:5003"
+      - "127.0.0.1:3000:5003"
+      - "127.0.0.1:5003:5003"
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:5003/health', timeout=5).read()\""]
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:5003/api/system/ready', timeout=5).read()\""]
       interval: 15s
       timeout: 8s
       retries: 10
       start_period: 60s
     restart: unless-stopped
     volumes:
-      - ./backend/uploads:/app/backend/uploads
+      - ${FATELOOM_UPLOADS_PATH:-./backend/uploads}:/app/backend/uploads
+      - server_settings:/app/runtime
 
 volumes:
+  server_settings:
   postgres_data:

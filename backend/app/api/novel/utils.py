@@ -21,7 +21,8 @@ from ...models.task import TaskManager, TaskStatus
 from ...services.ontology_generator import OntologyGenerator
 from ...services.graph_builder import GraphBuilderService
 from ...services.text_processor import TextProcessor
-from ...utils.atomic_io import atomic_write_json, atomic_write_text
+from ... import writing_store as library
+from ...writing_store import atomic_write_json, atomic_write_text
 from ...utils.file_parser import FileParser
 from ...utils.logger import get_logger
 from ...utils.locale import t, get_locale, set_locale
@@ -94,7 +95,7 @@ def _state_label_for_diff(checkpoint_id: str, version: str) -> str:
 
 
 def _load_json_file(path: str) -> dict:
-    with open(path, 'r', encoding='utf-8') as f:
+    with library.reader(path) as f:
         data = json.load(f)
     return data if isinstance(data, dict) else {}
 
@@ -155,7 +156,7 @@ def _read_checkpoint_state(project_id: str, checkpoint_id: str, version: str) ->
 
     state_ref = manifest.get(normalized_version, '')
     state_path = _resolve_checkpoint_path(state_ref, _checkpoint_root(project_id))
-    if not state_path or not os.path.exists(state_path):
+    if not state_path or not library.exists(state_path):
         return normalized_id, manifest, None, state_path
 
     return normalized_id, manifest, _load_json_file(state_path), state_path
@@ -195,10 +196,10 @@ def _load_checkpoint_manifest(project_id: str, checkpoint_id: str) -> tuple[str,
 
     root = _checkpoint_root(project_id)
     manifest_path = _resolve_checkpoint_path(f'{normalized_id}.json', root)
-    if not manifest_path or not os.path.exists(manifest_path):
+    if not manifest_path or not library.exists(manifest_path):
         return normalized_id, None, manifest_path
 
-    with open(manifest_path, 'r', encoding='utf-8') as f:
+    with library.reader(manifest_path) as f:
         manifest = json.load(f)
 
     return normalized_id, manifest, manifest_path
@@ -233,9 +234,9 @@ def _checkpoint_summary(manifest: dict, manifest_path: str, chapter: dict | None
     }
 
     diff_path = _resolve_checkpoint_path(manifest.get('diff', ''), _checkpoint_root(manifest.get('project_id', '')))
-    if diff_path and os.path.exists(diff_path):
+    if diff_path and library.exists(diff_path):
         try:
-            with open(diff_path, 'r', encoding='utf-8') as f:
+            with library.reader(diff_path) as f:
                 summary["diff_stats"] = _diff_stats(f.read())
         except Exception:
             summary["diff_stats"] = {"additions": 0, "deletions": 0, "hunks": 0}
@@ -243,7 +244,7 @@ def _checkpoint_summary(manifest: dict, manifest_path: str, chapter: dict | None
         summary["diff_stats"] = {"additions": 0, "deletions": 0, "hunks": 0}
 
     after_path = _resolve_checkpoint_path(manifest.get('after', ''), _checkpoint_root(manifest.get('project_id', '')))
-    if after_path and os.path.exists(after_path):
+    if after_path and library.exists(after_path):
         try:
             summary["after_summary"] = _state_size_summary(_load_json_file(after_path))
         except Exception:
@@ -255,21 +256,16 @@ def _list_project_checkpoint_summaries(project_id: str, current_checkpoint_id: s
     """扫描项目级 checkpoint manifest，返回倒序摘要。"""
     checkpoint_root = _checkpoint_root(project_id)
     checkpoint_history = []
-    if not os.path.isdir(checkpoint_root):
-        return checkpoint_history
-
-    for entry in os.scandir(checkpoint_root):
-        if not entry.is_file(follow_symlinks=False):
-            continue
+    for entry in library.paths(checkpoint_root):
         if not entry.name.startswith('manifest_') or not entry.name.endswith('.json'):
             continue
         try:
-            manifest = _load_json_file(entry.path)
+            manifest = _load_json_file(str(entry))
         except Exception:
             continue
         if manifest.get('project_id') != project_id:
             continue
-        summary = _checkpoint_summary(manifest, entry.path)
+        summary = _checkpoint_summary(manifest, str(entry))
         summary['is_current'] = bool(current_checkpoint_id and summary['checkpoint_id'] == current_checkpoint_id)
         checkpoint_history.append(summary)
 
@@ -328,7 +324,7 @@ def _resolve_character_review_path(path: str, root: str) -> str | None:
 
 
 def _read_json_value(path: str):
-    with open(path, 'r', encoding='utf-8') as f:
+    with library.reader(path) as f:
         return json.load(f)
 
 
@@ -395,7 +391,7 @@ def _load_character_review_manifest(project_id: str, review_id: str) -> tuple[st
 
     root = _character_review_root(project_id)
     manifest_path = _resolve_character_review_path(f'{normalized_id}.json', root)
-    if not manifest_path or not os.path.exists(manifest_path):
+    if not manifest_path or not library.exists(manifest_path):
         return normalized_id, None, manifest_path
 
     manifest = _load_json_file(manifest_path)
@@ -427,21 +423,16 @@ def _character_review_summary(manifest: dict, manifest_path: str) -> dict:
 def _list_character_review_summaries(project_id: str) -> list[dict]:
     root = _character_review_root(project_id)
     reviews = []
-    if not os.path.isdir(root):
-        return reviews
-
-    for entry in os.scandir(root):
-        if not entry.is_file(follow_symlinks=False):
-            continue
+    for entry in library.paths(root):
         if not entry.name.startswith('review_') or not entry.name.endswith('.json'):
             continue
         try:
-            manifest = _load_json_file(entry.path)
+            manifest = _load_json_file(str(entry))
         except Exception:
             continue
         if manifest.get('project_id') != project_id:
             continue
-        reviews.append(_character_review_summary(manifest, entry.path))
+        reviews.append(_character_review_summary(manifest, str(entry)))
 
     reviews.sort(
         key=lambda item: (item.get('created_at', ''), item.get('review_id', '')),

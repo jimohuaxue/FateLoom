@@ -26,6 +26,7 @@ Backend 默认地址：`http://localhost:5003`
 |---|---|---|
 | GET | `/health` | 后端健康检查 |
 | GET | `/api/system/capabilities` | `data.social_simulation` 为布尔值。只检查本地包，不访问模型或数据库，不代表模型已配置。 |
+| GET | `/api/system/ready` | 返回 `status` 和 `storage`，存储类型为 `sqlite`、`postgres` 或 `files`。SQL 库不可读或附件目录标识不匹配时返回 503。仅检查存储连接，文件模式仅表示服务已启动。 |
 
 写作版下，`/api/simulation/` 的 `create`、`prepare`、`start` 和实时访谈 POST 返回 `409`，错误码为 `simulation_not_installed`。历史、清理与 `/api/novel/simulate` 不依赖该扩展。
 
@@ -176,7 +177,7 @@ utils.py        共享工具与 legacy helper
 | GET | `/api/novel/project/<project_id>/next-chapter-recommendation` | 下一章推荐卡 |
 | GET/POST | `/api/novel/project/<project_id>/chapters/consistency-check` | 章节连续性检查 |
 
-`/timeline` 当前读取顺序：PostgreSQL 表 `novel_timeline_events` 优先；数据库不可用或无数据时回退 `memory/longform/timeline_db.json`。章节确认写入时由 `TimelineRepository` 做文件 + PostgreSQL 双写。
+SQL 模式下，`/timeline` 读取当前 SQLite 或 PostgreSQL 书库。确认章节时，叙事状态、检查点、时间线、章节和检索内容一起提交。数据库失联时不回退到其他数据源。仅旧版文件模式支持 `TIMELINE_DATABASE_URL` 镜像，迁移前应核对两份时间线。
 
 ### 6.4 Generation
 

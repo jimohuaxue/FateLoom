@@ -25,7 +25,7 @@ async function check() {
   assert.equal(await read(`fetch('/api/novel/project/list').then(r=>r.json()).then(r=>r.count)`), 0)
   fs.writeFileSync(path.join(testDir, 'home.png'), (await w.webContents.capturePage()).toPNG())
   console.log('WINDOW',name,'width',w.getBounds().width,'color',await read(`getComputedStyle(document.querySelector('.navbar')).backgroundColor`))
-  assert(await read(`document.querySelector('.hero-status-row').innerText.includes('本地文件')`))
+  assert(await read(`document.querySelector('.hero-status-row').innerText.includes('SQLite')`))
   assert(await read(`getComputedStyle(document.querySelector('.navbar')).backgroundColor!=='rgba(0, 0, 0, 0)'`))
   await read(`document.querySelector('.configure-model').click()`)
   await pause(700)

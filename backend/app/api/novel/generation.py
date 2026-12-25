@@ -2,10 +2,11 @@
 
 from datetime import datetime
 
+from ... import writing_store as library
 from .utils import *  # noqa: F403, F401
 from . import utils as _novel_utils
 from . import _compat_threading
-from ...utils.atomic_io import path_lock
+from ...writing_store import locked as path_lock
 from .recovery import (chapter_path, complete_stage, draft_path, fail_stage, reopen_chapter, reserve_stage,
                        settle_book, start_stage)
 from .schemas import (
@@ -311,6 +312,10 @@ def _start_chapter_generation_task(
         set_locale(current_locale)
         task_manager.mark_task_active(task_id)
         try:
+            # For SQL the worker acquires the store lock after the reservation
+            # transaction ends. A rolled-back reservation must spend no tokens.
+            if library.current and not task_manager.get_task(task_id):
+                return
             task_manager.update_task(
                 task_id,
                 status=TaskStatus.PROCESSING,
@@ -443,6 +448,7 @@ def _start_chapter_generation_task(
 
 
 @novel_bp.route('/chapter/generate', methods=['POST'])
+@library.atomic_route
 def generate_chapter():
     """生成章节（异步任务）"""
     try:
@@ -506,6 +512,7 @@ def generate_chapter():
 
 
 @novel_bp.route('/chapter/<chapter_id>/regenerate', methods=['POST'])
+@library.atomic_route
 def regenerate_chapter(chapter_id: str):
     """原地重新生成章节：保留 chapter_id 和章节号，先快照当前正文，再重跑生成。"""
     with path_lock(chapter_path(chapter_id)):
@@ -518,7 +525,7 @@ def _regenerate_locked(chapter_id):
         if not chapter:
             return jsonify({"success": False, "error": f"章节 {chapter_id} 不存在"}), 404
 
-        if draft_path(chapter_id).exists():
+        if library.exists(draft_path(chapter_id)):
             return jsonify(success=False, error=t('novel.recovery.draftConflict')), 409
 
         if chapter.get('generation_task_id'):

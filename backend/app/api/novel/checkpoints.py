@@ -1,5 +1,6 @@
 """小说引擎 API 路由分片。"""
 
+from ... import writing_store as library
 from .utils import *  # noqa: F403, F401
 from . import utils as _novel_utils
 from .schemas import (
@@ -67,7 +68,7 @@ def get_project_checkpoint(project_id: str, checkpoint_id: str):
             states = {}
             for version in ('before', 'update', 'after'):
                 state_path = _novel_utils._resolve_checkpoint_path(manifest.get(version, ''), _novel_utils._checkpoint_root(project_id))
-                if state_path and os.path.exists(state_path):
+                if state_path and library.exists(state_path):
                     states[version] = _novel_utils._load_json_file(state_path)
             data['states'] = states
 
@@ -97,10 +98,10 @@ def get_project_checkpoint_diff(project_id: str, checkpoint_id: str):
         diff_path = _novel_utils._resolve_checkpoint_path(manifest.get('diff', ''), _novel_utils._checkpoint_root(project_id))
         if not diff_path:
             return jsonify({"success": False, "error": "非法 diff 路径"}), 400
-        if not os.path.exists(diff_path):
+        if not library.exists(diff_path):
             return jsonify({"success": False, "error": "diff 文件不存在"}), 404
 
-        with open(diff_path, 'r', encoding='utf-8') as f:
+        with library.reader(diff_path) as f:
             diff_content = f.read()
 
         return jsonify({
@@ -188,6 +189,7 @@ def compare_project_checkpoint_state(project_id: str):
 
 
 @novel_bp.route('/project/<project_id>/checkpoint/<checkpoint_id>/rollback', methods=['POST'])
+@library.atomic_route
 def rollback_project_checkpoint(project_id: str, checkpoint_id: str):
     """回滚项目叙事状态到任意历史 checkpoint 的 before/after 状态。"""
     try:
@@ -237,6 +239,8 @@ def rollback_project_checkpoint(project_id: str, checkpoint_id: str):
         )
 
         project = project_repo.update_narrative_state(project_id, target_state)
+        if library.current:
+            timeline_repo.replace_state(project_id, _novel_utils._normalize_timeline_events(target_state.get('timeline')))
 
         # 若源章节存在，补充章节元数据，Review 页仍能展示本次回滚。
         source_chapter = chapter_repo.get(source_chapter_id.removesuffix('_rollback'))
@@ -254,6 +258,8 @@ def rollback_project_checkpoint(project_id: str, checkpoint_id: str):
             try:
                 chapter_repo.save_structured_markdown(source_chapter['chapter_id'], source_chapter)
             except Exception:
+                if library.current:
+                    raise
                 logger.warning(f"保存章节 Markdown 失败，已跳过: {source_chapter.get('chapter_id')}")
 
         return jsonify({

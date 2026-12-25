@@ -66,7 +66,7 @@
 
             <div class="settings-section-divider"></div>
 
-            <div class="settings-field">
+            <div v-if="currentSettings.storage_engine === 'files'" class="settings-field">
               <div class="settings-label-row">
                 <label class="settings-label">{{ $t('settings.timelineDatabaseSection') }}</label>
                 <span class="settings-inline-hint">{{ $t('settings.timelineDatabaseHint') }}</span>
@@ -158,7 +158,7 @@
             <p class="settings-section-desc">{{ $t('settings.runtimeDesc') }}</p>
 
             <div class="settings-subsection-title">{{ $t('settings.localGraphSection') }}</div>
-            <div class="settings-field">
+            <div v-if="currentSettings.storage_engine === 'files'" class="settings-field">
               <label class="settings-label">{{ $t('settings.localGraphDir') }}</label>
               <input v-model="form.local_graph_dir" type="text" class="settings-input" :placeholder="$t('settings.localGraphDirPlaceholder')" />
             </div>
@@ -351,7 +351,7 @@
           <div class="hero-status-row">
             <span class="hero-status-item" :class="statusClass(systemStatus.database)">
               <span class="status-led"></span>
-              {{ $t(systemStatus.database.label === 'disabled' ? 'home.localFiles' : 'home.statusDatabase') }}
+              {{ storageLabel }}
             </span>
             <button v-if="systemStatus.llm_api.label === 'missing_key'" class="configure-model" @click="openSettings">
               {{ $t('home.setupModel') }} →
@@ -748,6 +748,12 @@ const currentSettings = ref({
 const systemStatus = ref({
   database: { connected: false, label: 'checking' },
   llm_api: { connected: false, label: 'checking' },
+})
+const storageLabel = computed(() => {
+  const engine = systemStatus.value.database.label
+  if (engine === 'sqlite') return 'SQLite'
+  if (engine === 'postgres') return 'PostgreSQL'
+  return t(engine === 'disabled' ? 'home.localFiles' : 'home.statusDatabase')
 })
 const form = ref(defaultSettingsForm())
 

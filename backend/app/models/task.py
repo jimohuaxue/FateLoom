@@ -10,11 +10,12 @@ import json
 from datetime import datetime
 from enum import Enum
 from typing import Dict, Any, Optional
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..config import Config
 from ..utils.locale import t
-from ..utils.atomic_io import atomic_write_json
+from .. import writing_store as library
+from ..writing_store import atomic_write_json
 
 
 class TaskStatus(str, Enum):
@@ -70,12 +71,12 @@ class TaskManager:
     def __new__(cls):
         """单例模式"""
         if cls._instance is None:
-            with cls._lock:
+            with (library.current.lock if library.current else cls._lock):
                 if cls._instance is None:
                     instance = super().__new__(cls)
                     instance._tasks: Dict[str, Task] = {}
                     instance._active_task_ids: set[str] = set()
-                    instance._task_lock = threading.Lock()
+                    instance._task_lock = library.current.lock if library.current else threading.Lock()
                     os.makedirs(cls.TASKS_DIR, exist_ok=True)
                     instance._load_persisted_tasks()
                     # Readers must not see the singleton half way through reload.
@@ -90,13 +91,12 @@ class TaskManager:
         atomic_write_json(self._task_path(task.task_id), task.to_dict())
 
     def _load_persisted_tasks(self):
-        if not os.path.exists(self.TASKS_DIR):
-            return
-        for filename in os.listdir(self.TASKS_DIR):
+        for path in library.paths(self.TASKS_DIR):
+            filename = path.name
             if not filename.endswith('.json'):
                 continue
             try:
-                with open(os.path.join(self.TASKS_DIR, filename), 'r', encoding='utf-8') as f:
+                with library.reader(path) as f:
                     data = json.load(f)
                 task = Task(
                     task_id=data['task_id'],
@@ -149,9 +149,12 @@ class TaskManager:
             metadata=metadata or {}
         )
         
-        with self._task_lock:
-            self._tasks[task_id] = task
+        with self._task_lock, library.transaction():
             self._persist_task(task)
+            self._tasks[task_id] = task
+            if library.current:
+                library.current.on_rollback(self._tasks.pop, task_id, None)
+                library.current.on_rollback(self._active_task_ids.discard, task_id)
         
         return task_id
     
@@ -197,9 +200,11 @@ class TaskManager:
             error: 错误信息
             progress_detail: 详细进度信息
         """
-        with self._task_lock:
+        with self._task_lock, library.transaction():
             task = self._tasks.get(task_id)
             if task:
+                if library.current:
+                    library.current.on_rollback(self._tasks.__setitem__, task_id, replace(task))
                 task.updated_at = datetime.now()
                 if status is not None:
                     task.status = status
@@ -255,6 +260,6 @@ class TaskManager:
             for tid in old_ids:
                 del self._tasks[tid]
                 try:
-                    os.remove(self._task_path(tid))
+                    library.remove(self._task_path(tid))
                 except OSError:
                     pass

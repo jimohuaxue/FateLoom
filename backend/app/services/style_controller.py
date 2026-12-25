@@ -164,8 +164,17 @@ def _read_manifest(project_id: str, reference_id: str) -> dict[str, Any]:
         raise StyleControllerError("文风参考不存在")
     with path.open("r", encoding="utf-8") as f:
         data = json.load(f)
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or data.get('reference_id') != safe_id:
         raise StyleControllerError("文风参考清单损坏")
+    # Only follow paths under this library. Absolute paths from another
+    # computer are stale after a restore and must never be opened directly.
+    filename = data.get('stored_filename')
+    if (not isinstance(filename, str) or not filename or filename in ('.', '..')
+            or any(ch in filename for ch in ('/', '\\', ':'))):
+        raise StyleControllerError("文风参考文件名无效")
+    data['path'] = str(_reference_files_root(project_id) / filename)
+    if data.get('text_path'):
+        data['text_path'] = str(_reference_text_root(project_id) / f'{safe_id}.txt')
     return data
 
 

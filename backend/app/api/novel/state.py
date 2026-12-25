@@ -1,5 +1,6 @@
 """小说引擎 API 路由分片。"""
 
+from ... import writing_store as library
 from .utils import *  # noqa: F403, F401
 from . import utils as _novel_utils
 from .schemas import (
@@ -28,6 +29,7 @@ def get_narrative_state(project_id: str):
 
 
 @novel_bp.route('/project/<project_id>/narrative-state', methods=['PUT'])
+@library.atomic_route
 def update_narrative_state(project_id: str):
     """更新叙事状态（章节生成后写回）"""
     try:
@@ -37,6 +39,8 @@ def update_narrative_state(project_id: str):
         data = model_to_payload(schema)
 
         project = project_repo.update_narrative_state(project_id, data)
+        if library.current:
+            timeline_repo.replace_state(project_id, _novel_utils._normalize_timeline_events(data.get('timeline')))
 
         return jsonify({
             "success": True,
@@ -65,6 +69,7 @@ def get_author_preferences(project_id: str):
 
 
 @novel_bp.route('/project/<project_id>/author-preferences', methods=['PUT'])
+@library.atomic_route
 def update_author_preferences(project_id: str):
     """手动更新作者长期偏好。"""
     try:
@@ -91,7 +96,7 @@ def get_project_timeline_database(project_id: str):
             return jsonify({"success": False, "error": f"小说项目 {project_id} 不存在"}), 404
 
         events = timeline_repo.get_project_events(project_id)
-        if not events:
+        if not events and not (library.current and library.exists(timeline_repo._timeline_db_path(project_id))):
             events = _novel_utils._normalize_timeline_events((project.get('narrative_state') or {}).get('timeline', []))
         return jsonify({
             "success": True,

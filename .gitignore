@@ -20,6 +20,11 @@ Thumbs.db
 .npmrc
 *.sqlite
 *.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+.fateloom-library
+backend/uploads-*/
+FateLoom-backups/
 *.db
 *.db-wal
 *.db-shm

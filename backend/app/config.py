@@ -30,6 +30,12 @@ DATA_DIR = os.path.abspath(_default_data_dir())
 project_root_env = os.path.join(PROJECT_ROOT, '.env')
 data_dir_env = os.path.join(DATA_DIR, '.env')
 
+# Explicit deployment and offline migration destinations take precedence over
+# stale storage options. Model settings saved from the UI retain their priority.
+_storage_env = {key: os.environ[key] for key in (
+    'FATELOOM_STORAGE', 'FATELOOM_DATABASE_URL', 'FATELOOM_TARGET_DATABASE_URL',
+    'FATELOOM_UPLOAD_FOLDER', 'TIMELINE_DATABASE_URL', 'LOCAL_GRAPH_DIR',
+) if key in os.environ}
 if os.path.exists(data_dir_env):
     load_dotenv(data_dir_env, override=True)
 elif os.path.exists(project_root_env):
@@ -37,6 +43,7 @@ elif os.path.exists(project_root_env):
 else:
     # 如果根目录没有 .env，尝试加载环境变量（用于生产环境）
     load_dotenv(override=True)
+os.environ.update(_storage_env)
 
 
 def _env_int(name: str, default: int, minimum=None, maximum=None) -> int:
@@ -158,12 +165,12 @@ class Config:
     # 模拟配置生成参数
     SIMULATION_CONFIG_MAX_CONTEXT_LENGTH = _env_int('SIMULATION_CONFIG_MAX_CONTEXT_LENGTH', 200000, minimum=1000, maximum=500000)
     SIMULATION_CONFIG_AGENTS_PER_BATCH = _env_int('SIMULATION_CONFIG_AGENTS_PER_BATCH', 5, minimum=1, maximum=200)
+    STORAGE = os.environ.get('FATELOOM_STORAGE', 'auto').strip().lower()
+    DATABASE_URL = os.environ.get('FATELOOM_DATABASE_URL', '')
     NOVEL_CHAPTERS_DIR = os.path.join(UPLOAD_FOLDER, 'novel_chapters')
     NOVEL_PROJECTS_DIR = os.path.join(UPLOAD_FOLDER, 'novel_projects')
 
-    # 长篇时间线数据库配置。
-    # 当前推荐部署形态：项目本机运行，PostgreSQL 用 docker compose 暴露到 localhost:5433。
-    # 如需禁用数据库并强制文件兜底，设置 TIMELINE_DATABASE_URL=none。
+    # 仅供旧文件库使用的独立时间线。SQL 书库统一使用 DATABASE_URL 或 SQLite。
     _TIMELINE_DATABASE_URL_RAW = os.environ.get(
         'TIMELINE_DATABASE_URL',
         'none'

@@ -18,7 +18,8 @@ from enum import Enum
 from dataclasses import dataclass, field, asdict
 
 from ..config import Config
-from ..utils.atomic_io import atomic_write_json, atomic_write_text
+from .. import writing_store as library_store
+from ..writing_store import atomic_write_json, atomic_write_text
 
 
 class NovelProjectStatus(str, Enum):
@@ -301,10 +302,10 @@ class NovelProjectManager:
         """获取小说项目"""
         meta_path = cls._get_project_meta_path(project_id)
         
-        if not os.path.exists(meta_path):
+        if not library_store.exists(meta_path):
             return None
         
-        with open(meta_path, 'r', encoding='utf-8') as f:
+        with library_store.reader(meta_path) as f:
             return json.load(f)
     
     @classmethod
@@ -314,6 +315,8 @@ class NovelProjectManager:
     @classmethod
     def search_projects(cls, query='', offset=0, limit=50, *, library=False):
         """Filter the whole library before paging, using the latest edit time."""
+        if library_store.current:
+            return library_store.current.books(query, offset, limit, library)
         cls._ensure_projects_dir()
         from .chapter import ChapterManager
         term = query.casefold().strip()
@@ -360,6 +363,11 @@ class NovelProjectManager:
         """删除小说项目及其所有文件"""
         project_dir = cls._get_project_dir(project_id)
         
+        if library_store.current:
+            if not cls.get_project(project_id):
+                return False
+            library_store.current.delete('project_id', project_id)
+            return True
         if not os.path.exists(project_dir):
             return False
         
@@ -510,7 +518,10 @@ class NovelProjectManager:
         chapter: Dict[str, Any],
         timeline_events: List[Any],
     ) -> List[Dict[str, Any]]:
-        """维护长篇级时间线数据库（文件型 MVP）。"""
+        """维护长篇级时间线数据库。"""
+        if library_store.current:
+            from ..repositories.timeline_repository import TimelineRepository
+            return TimelineRepository().append_chapter_events(project_id, chapter, timeline_events)
         state_dir = cls._get_state_dir(project_id)
         longform_dir = os.path.join(state_dir, 'longform')
         os.makedirs(longform_dir, exist_ok=True)
@@ -570,6 +581,9 @@ class NovelProjectManager:
     @classmethod
     def get_timeline_database(cls, project_id: str) -> List[Dict[str, Any]]:
         """读取长篇级时间线数据库。"""
+        if library_store.current:
+            from ..repositories.timeline_repository import TimelineRepository
+            return TimelineRepository().get_project_events(project_id)
         try:
             from ..services.longform_timeline_store import LongformTimelineStore
             postgres_events = LongformTimelineStore.fetch_project_events(project_id)
@@ -619,7 +633,7 @@ class NovelProjectManager:
         checkpoints_dir = os.path.join(state_dir, "checkpoints")
         os.makedirs(checkpoints_dir, exist_ok=True)
 
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         safe_chapter_id = "".join(c if c.isalnum() or c in ("_", "-") else "_" for c in chapter_id)
         prefix = f"{timestamp}_{safe_chapter_id}"
 
@@ -672,10 +686,14 @@ class NovelProjectManager:
         os.makedirs(files_dir, exist_ok=True)
         
         ext = os.path.splitext(original_filename)[1].lower()
-        safe_filename = f"{uuid.uuid4().hex[:8]}{ext}"
+        safe_filename = f"{uuid.uuid4().hex}{ext}"
         file_path = os.path.join(files_dir, safe_filename)
         
-        file_storage.save(file_path)
+        with open(file_path, 'xb') as stream:
+            if library_store.current:
+                from pathlib import Path
+                library_store.current.on_rollback(Path(file_path).unlink, missing_ok=True)
+            file_storage.save(stream)
         file_size = os.path.getsize(file_path)
         
         return {
@@ -696,8 +714,8 @@ class NovelProjectManager:
         """获取提取的文本"""
         text_path = os.path.join(cls._get_project_dir(project_id), 'extracted_text.txt')
         
-        if not os.path.exists(text_path):
+        if not library_store.exists(text_path):
             return None
         
-        with open(text_path, 'r', encoding='utf-8') as f:
+        with library_store.reader(text_path) as f:
             return f.read()

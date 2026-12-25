@@ -1,5 +1,6 @@
 """小说引擎 API 路由分片。"""
 
+from ... import writing_store as library
 from .utils import *  # noqa: F403, F401
 from . import utils as _novel_utils
 from . import _compat_threading
@@ -13,6 +14,7 @@ from .schemas import (
 )
 
 @novel_bp.route('/project', methods=['POST'])
+@library.atomic_route
 def create_novel_project():
     """创建新的小说项目"""
     try:
@@ -82,6 +84,7 @@ def get_novel_project(project_id: str):
 
 
 @novel_bp.route('/project/<project_id>', methods=['PUT'])
+@library.atomic_route
 def update_novel_project(project_id: str):
     """更新小说项目（世界观、角色、大纲、风格等）"""
     try:
@@ -186,7 +189,7 @@ def get_character_review(project_id: str, review_id: str):
             states = {}
             for version in ('before', 'after'):
                 path = _novel_utils._resolve_character_review_path(manifest.get(version, ''), root)
-                if path and os.path.exists(path):
+                if path and library.exists(path):
                     states[version] = _novel_utils._read_json_value(path)
             data['states'] = states
 
@@ -217,10 +220,10 @@ def get_character_review_diff(project_id: str, review_id: str):
         diff_path = _novel_utils._resolve_character_review_path(manifest.get('diff', ''), root)
         if not diff_path:
             return jsonify({"success": False, "error": "非法 diff 路径"}), 400
-        if not os.path.exists(diff_path):
+        if not library.exists(diff_path):
             return jsonify({"success": False, "error": "diff 文件不存在"}), 404
 
-        with open(diff_path, 'r', encoding='utf-8') as f:
+        with library.reader(diff_path) as f:
             diff_content = f.read()
 
         return jsonify({
@@ -241,6 +244,7 @@ def get_character_review_diff(project_id: str, review_id: str):
 
 
 @novel_bp.route('/project/<project_id>/characters/review/<review_id>/rollback', methods=['POST'])
+@library.atomic_route
 def rollback_character_review(project_id: str, review_id: str):
     """回滚角色卡到某次复核历史的 before/after。"""
     try:
@@ -264,7 +268,7 @@ def rollback_character_review(project_id: str, review_id: str):
 
         root = _novel_utils._character_review_root(project_id)
         target_path = _novel_utils._resolve_character_review_path(manifest.get(target_version, ''), root)
-        if not target_path or not os.path.exists(target_path):
+        if not target_path or not library.exists(target_path):
             return jsonify({"success": False, "error": f"角色复核历史缺少 {target_version} 版本"}), 404
 
         target_characters = _novel_utils._read_json_value(target_path)
@@ -340,6 +344,7 @@ def list_novel_projects():
 
 
 @novel_bp.route('/project/<project_id>', methods=['DELETE'])
+@library.atomic_route
 def delete_novel_project(project_id: str):
     """删除小说项目"""
     try:
@@ -365,6 +370,7 @@ def delete_novel_project(project_id: str):
 
 
 @novel_bp.route('/project/<project_id>/upload', methods=['POST'])
+@library.atomic_route
 def upload_novel_materials(project_id: str):
     """上传小说材料文件到项目"""
     try:
@@ -380,7 +386,7 @@ def upload_novel_materials(project_id: str):
             return jsonify({"success": False, "error": "请上传文件"}), 400
 
         document_texts = []
-        all_text = ""
+        all_text = project_repo.get_extracted_text(project_id) or ""
 
         for file in uploaded_files:
             if file and file.filename:
@@ -391,6 +397,7 @@ def upload_novel_materials(project_id: str):
                 file_info = project_repo.save_file_to_project(project_id, file, file.filename)
                 project['files'].append({
                     "filename": file_info["original_filename"],
+                    "saved_filename": file_info["saved_filename"],
                     "size": file_info["size"]
                 })
 
@@ -436,7 +443,7 @@ def build_novel_graph(project_id: str):
         extracted_text_path = os.path.join(
             project_repo.project_dir(project_id), 'extracted_text.txt'
         )
-        if not os.path.exists(extracted_text_path):
+        if not library.exists(extracted_text_path):
             return jsonify({"success": False, "error": "请先上传小说材料"}), 400
 
         from ...models.task import TaskManager, TaskStatus
@@ -454,7 +461,7 @@ def build_novel_graph(project_id: str):
                 task_manager.update_task(task_id, status=TaskStatus.PROCESSING, progress=0,
                                          message="正在分析小说材料，生成本体定义...")
 
-                with open(extracted_text_path, 'r', encoding='utf-8') as f:
+                with library.reader(extracted_text_path) as f:
                     all_text = f.read()
 
                 chunks = [chunk.strip() for chunk in all_text.split('===') if chunk.strip() and len(chunk.strip()) > 50]

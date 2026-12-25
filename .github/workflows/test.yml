@@ -12,6 +12,18 @@ permissions:
 jobs:
   backend-tests:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: fate_tests
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d fate_tests"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     defaults:
       run:
         working-directory: backend
@@ -33,8 +45,10 @@ jobs:
       - name: Install backend dependencies
         run: uv sync --frozen --group dev
 
-      - name: Run backend tests
-        run: uv run pytest -q
+      - name: Run backend tests on both storage engines
+        env:
+          FATELOOM_TEST_POSTGRES: host=127.0.0.1 port=55432 dbname=fate_tests user=postgres
+        run: uv run --locked python -m pytest -q
 
   frontend-build:
     runs-on: ubuntu-latest

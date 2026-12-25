@@ -148,7 +148,7 @@ npm run setup:all
 
 The default writing edition supports import, graphs, characters, drafting, reviews, plot branches and export without CAMEL, OASIS or PyTorch. To simulate social platforms, also run `npm run setup:simulation` before `npm run dev`. For Python-only installs use `uv sync --locked --extra simulation` in `backend/` or install `requirements-simulation.txt`. Stop the service before switching back with `uv sync --locked`. Docker still includes simulation.
 
-Library searches include character names, chapter titles, saved prose and local timeline events. The first query builds a local SQLite index; later queries refresh changed files. `uploads/novel_projects/.library-v1.sqlite3` contains readable manuscript data. Keep it private. Delete it with the app closed to rebuild on the next search. JSON and Markdown remain authoritative; recovery drafts are not indexed.
+New desktop libraries use SQLite. Existing file libraries remain in their original format. Library search covers characters, chapter titles, saved prose and timeline events. Unsaved recovery drafts are excluded. Keep `uploads/fateloom.sqlite3` with its attachments and hidden identity file. See [backup, migration and rollback](docs/BACKUP.md).
 
 ### Configure
 
@@ -166,7 +166,8 @@ LLM_MODEL_NAME=qwen-plus
 FLASK_PORT=5003
 SECRET_KEY=change-me-to-a-random-secret
 
-# Optional. Set to none to use file-backed fallback.
+# New libraries use SQLite. The separate timeline is for legacy file mode only.
+FATELOOM_STORAGE=auto
 TIMELINE_DATABASE_URL=none
 ```
 
@@ -229,13 +230,18 @@ Output:
 installer\windows\Output\FateLoom-Setup.exe
 ```
 
-## Optional PostgreSQL Timeline
+## PostgreSQL server
 
-The default project state and graph memory are file-backed. PostgreSQL is only needed for the optional long-form timeline workflow.
+For a new installation copy `.env.docker.example` to `.env` and set unique `POSTGRES_PASSWORD` and `SECRET_KEY` values. Preserve existing configuration. The default image includes simulation. Set `FATELOOM_EDITION=writing` for a writing-only server. [Back up and migrate existing libraries](docs/BACKUP.md) first, including reconciling any external legacy timeline.
 
-```bash
-docker compose -f docker-compose.postgres.yml up -d
+```sh
+docker compose up -d --build --wait
+curl http://127.0.0.1:3000/api/system/ready
 ```
+
+Open `http://127.0.0.1:3000`. A single Waitress process serves the UI and API. PostgreSQL 16 stays on the internal network. Keep the database, `FATELOOM_UPLOADS_PATH` (default `./backend/uploads`) and `server_settings` volume private. The latter can contain plaintext keys. Require authentication before exposing the app externally. For development, `docker-compose.postgres.yml` uses PostgreSQL 17 with its own volume and loopback port `55432`. Adminer requires the `admin` profile. Never share a data volume across major versions.
+
+The [WebView2 experiment](spikes/webview2/README.md) uses a separate user directory.
 
 ## Style Controller Safety
 

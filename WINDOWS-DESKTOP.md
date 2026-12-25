@@ -5,12 +5,12 @@
 ## 运行
 
 - 安装或完整解压。运行 `FateLoom.exe`。参考 `desktop/使用说明.txt`。
-- 使用 Electron 45.8.2、CPython 3.12.16 和仓库的 `backend/uv.lock`。默认写作版不包含 CAMEL、OASIS 和 PyTorch；完整版包含这些依赖，不捆绑模型权重或服务商密钥。需要可用的 OpenAI 兼容服务才能调用模型。数据目录 `%LOCALAPPDATA%\FateLoom`，与安装目录分离。程序会启动本地子进程，使用 127.0.0.1 临时端口，只向本窗口的同源请求开放接口。退出后通过管道 EOF 关闭服务。可选 PostgreSQL 没有默认启用。
+- 使用 Electron 45.8.2、CPython 3.12.16 和仓库的 `backend/uv.lock`。默认写作版不包含 CAMEL、OASIS 和 PyTorch；完整版包含这些依赖，不捆绑模型权重或服务商密钥。需要可用的 OpenAI 兼容服务才能调用模型。数据目录 `%LOCALAPPDATA%\FateLoom`，与安装目录分离。程序会启动本地子进程，使用 127.0.0.1 临时端口，只向本窗口的同源请求开放接口。退出后通过管道 EOF 关闭服务。新库默认使用 SQLite，旧库继续按文件模式工作。参见[备份和迁移](docs/BACKUP.md)与[WebView2 试验版](spikes/webview2/README.md)。
 - 试用版实现了 Electron 菜单、启动画面、窗口内配置入口。关闭窗口前请先等待写作或模拟任务完成。不同安装实例共用一份用户数据，升级前请做好备份。
 
 ## 从 GitHub Actions 下载
 
-推送到 `main` 后，[Windows desktop](https://github.com/jimohuaxue/FateLoom/actions/workflows/windows.yml) 会并行构建两个 x64 版本。也可在该页面点 **Run workflow**，选择 `both`、`writing` 或 `full`。
+推送到 `main` 后，[Windows desktop](https://github.com/jimohuaxue/FateLoom/actions/workflows/windows.yml) 会并行构建两个 x64 版本。也可在该页面点 **Run workflow**，选择 `both`、`writing` 或 `full`。选择前两者时，可额外勾选 `webview2` 构建独立试验包。此选项默认关闭。
 
 登录 GitHub，在成功的运行记录下方找到 **Artifacts**。选 `FateLoom-writing-Windows-x64` 或 `FateLoom-full-Windows-x64`，解压后可见安装程序、免安装 ZIP、同一提交的源码 ZIP 和 `SHA256SUMS.txt`。构建产物保留 14 天，未经代码签名。请对照该次运行摘要中的 SHA-256 值核验下载。工作流使用临时目录测试安装和后端重启，不调用付费模型，也不发布 Release。
 

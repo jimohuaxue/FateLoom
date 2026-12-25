@@ -1,32 +1,29 @@
-FROM node:22-bookworm AS node
+FROM node:22-bookworm-slim AS web
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --no-fund --no-audit
+COPY frontend/ ./
+COPY locales/ /app/locales/
+RUN npm run build
 
-FROM python:3.11-bookworm
-
-# 复用官方 Node 22，满足 Vite 7 对 Node >=20.19 的要求
-COPY --from=node /usr/local/bin/node /usr/local/bin/node
-COPY --from=node /usr/local/bin/npm /usr/local/bin/npm
-COPY --from=node /usr/local/bin/npx /usr/local/bin/npx
-COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
-
-# 从 uv 官方镜像复制 uv
-COPY --from=ghcr.io/astral-sh/uv:0.9.26 /uv /uvx /bin/
-
-WORKDIR /app
-
-# 先复制依赖描述文件以利用缓存
-COPY package.json package-lock.json ./
-COPY frontend/package.json frontend/package-lock.json ./frontend/
-COPY backend/pyproject.toml backend/uv.lock ./backend/
-
-# 安装依赖（Node + Python）
-RUN npm ci \
-  && npm ci --prefix frontend \
-  && cd backend && uv sync --frozen --no-install-project --extra simulation
-
-# 复制项目源码
-COPY . .
-
-EXPOSE 3000 5003
-
-# 同时启动前后端（开发模式）
-CMD ["npm", "run", "dev"]
+FROM python:3.12-slim-bookworm
+COPY --from=ghcr.io/astral-sh/uv:0.13.16 /uv /bin/uv
+WORKDIR /app/backend
+COPY backend/pyproject.toml backend/uv.lock ./
+ARG FATELOOM_EDITION=full
+RUN case "$FATELOOM_EDITION" in \
+      writing) set -- ;; \
+      full) set -- --extra simulation ;; \
+      *) echo 'Choose writing or full' >&2; exit 2 ;; \
+    esac && uv sync --locked --no-dev --no-install-project --no-cache --extra server "$@"
+ENV PATH="/app/backend/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 FLASK_DEBUG=false
+COPY backend/app/ ./app/
+COPY backend/scripts/ ./scripts/
+COPY backend/migrations/ ./migrations/
+COPY backend/library.py ./
+COPY locales/ /app/locales/
+COPY --from=web /app/frontend/dist/ /app/frontend/dist/
+COPY NOTICE LICENSE /app/
+EXPOSE 5003
+# The task registry belongs to one process. Threads handle simultaneous requests.
+CMD ["waitress-serve", "--listen=0.0.0.0:5003", "--threads=8", "--call", "app:create_app"]

@@ -22,7 +22,8 @@ from enum import Enum
 from dataclasses import dataclass, field, asdict
 
 from ..config import Config
-from ..utils.atomic_io import atomic_write_json, atomic_write_text
+from .. import writing_store as library
+from ..writing_store import atomic_write_json, atomic_write_text
 
 
 class ChapterStatus(str, Enum):
@@ -193,15 +194,13 @@ class ChapterManager:
     def list_chapter_versions(cls, chapter_id: str) -> List[Dict[str, Any]]:
         """列出章节正文版本快照。"""
         versions_dir = cls._get_versions_dir(chapter_id)
-        if not os.path.isdir(versions_dir):
-            return []
-
         versions = []
-        for filename in os.listdir(versions_dir):
+        for version in library.paths(versions_dir):
+            filename = version.name
             if not filename.endswith('.json'):
                 continue
             try:
-                with open(os.path.join(versions_dir, filename), 'r', encoding='utf-8') as f:
+                with library.reader(version) as f:
                     data = json.load(f)
                 versions.append({
                     "version_id": data.get('version_id') or filename[:-5],
@@ -226,9 +225,9 @@ class ChapterManager:
         if not safe_id:
             return None
         path = os.path.join(cls._get_versions_dir(chapter_id), f'{safe_id}.json')
-        if not os.path.exists(path):
+        if not library.exists(path):
             return None
-        with open(path, 'r', encoding='utf-8') as f:
+        with library.reader(path) as f:
             data = json.load(f)
         if data.get('chapter_id') and data.get('chapter_id') != chapter_id:
             return None
@@ -275,10 +274,10 @@ class ChapterManager:
         chapter_dir = cls._get_chapter_dir(chapter_id)
         meta_path = os.path.join(chapter_dir, 'chapter.json')
 
-        if not os.path.exists(meta_path):
+        if not library.exists(meta_path):
             return None
 
-        with open(meta_path, 'r', encoding='utf-8') as f:
+        with library.reader(meta_path) as f:
             return json.load(f)
 
     @staticmethod
@@ -314,6 +313,8 @@ class ChapterManager:
     @classmethod
     def list_chapters(cls, project_id: str) -> List[Dict[str, Any]]:
         """列出项目的所有章节"""
+        if library.current:
+            return library.current.chapters(project_id)
         cls._ensure_chapters_dir()
 
         chapters = []
@@ -330,6 +331,11 @@ class ChapterManager:
         """删除章节"""
         chapter_dir = cls._get_chapter_dir(chapter_id)
 
+        if library.current:
+            if not cls.get_chapter(chapter_id):
+                return False
+            library.current.delete('chapter_id', chapter_id)
+            return True
         if not os.path.exists(chapter_dir):
             return False
 
@@ -350,10 +356,10 @@ class ChapterManager:
         """获取章节中间草稿"""
         draft_path = os.path.join(cls._get_chapter_dir(chapter_id), 'drafts', f"{section_name}.md")
 
-        if not os.path.exists(draft_path):
+        if not library.exists(draft_path):
             return None
 
-        with open(draft_path, 'r', encoding='utf-8') as f:
+        with library.reader(draft_path) as f:
             return f.read()
 
     @classmethod
@@ -624,8 +630,8 @@ class ChapterManager:
         """获取完整的章节Markdown文件"""
         md_path = os.path.join(cls._get_chapter_dir(chapter_id), 'full_chapter.md')
 
-        if not os.path.exists(md_path):
+        if not library.exists(md_path):
             return None
 
-        with open(md_path, 'r', encoding='utf-8') as f:
+        with library.reader(md_path) as f:
             return f.read()

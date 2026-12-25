@@ -61,6 +61,7 @@ def main(root):
             html=api('/',raw=True)
             assert b'FateLoom' in html and b'assets/' in html and b'fonts.googleapis' not in html
             assert not api('/api/settings')['data']['has_llm_key']
+            assert api('/api/settings')['data']['storage_engine'] == 'sqlite'
             assert api('/api/settings',{'llm_model_name':'local-test-model'})['success']
             doc=api('/api/novel/project',{'name':'星港来信','genre':'科幻','core_hook':'夜航船'})['data']
             route='/api/novel/project/'+doc['project_id']
@@ -73,7 +74,31 @@ def main(root):
             assert api(route)['data']['name']=='星港来信'
             assert api('/api/settings')['data']['llm_model_name']=='local-test-model'
             assert api('/api/novel/project/list')['count']==1
+            assert (Path(folder) / 'uploads/fateloom.sqlite3').is_file()
+            assert not list(Path(folder).rglob('novel_project.json'))
             print('Relaunch, persistence and shutdown OK',flush=True)
+
+        # Exercise the exact offline tool which is shipped next to window_server.py.
+        from zipfile import ZipFile
+        base = Path(folder)
+        archive, restored = base / '写作备份.zip', base / '已恢复'
+        python = root / 'runtime/python.exe' if sys.platform == 'win32' else sys.executable
+        command = [str(python), '-I', '-B', '-X', 'utf8', str(root / 'backend/library.py')]
+        env = dict(os.environ, FATELOOM_DATA_DIR=folder, FATELOOM_LOG_DIR=str(base / 'logs'),
+                   FATELOOM_UPLOAD_FOLDER=str(base / 'uploads'), TIMELINE_DATABASE_URL='none')
+        for args in (['backup', archive], ['verify', archive], ['restore', archive, restored, '--to', 'sqlite']):
+            subprocess.run(command + args, cwd=folder, env=env, check=True, timeout=40)
+        with ZipFile(archive) as z:
+            assert not any('.env' in name or 'fateloom.sqlite3' in name for name in z.namelist())
+        import sqlite3
+        conn = sqlite3.connect(restored / 'fateloom.sqlite3')
+        try:
+            assert conn.execute('pragma integrity_check').fetchone() == ('ok',)
+            assert json.loads(conn.execute("SELECT payload FROM fl_documents WHERE kind='project'").fetchone()[0])['name'] == '星港来信'
+        finally:
+            conn.close()
+        assert next(restored.rglob('files/*.txt')).read_text(encoding='utf-8') == '一艘帆船从海平面升起。'
+        print('Offline backup, verify, restore, SQLite and original attachment OK', flush=True)
 
 
 if __name__=='__main__':

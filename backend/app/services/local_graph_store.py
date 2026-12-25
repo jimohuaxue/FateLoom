@@ -19,6 +19,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from ..config import Config
 from ..utils.llm_client import LLMClient
+from .. import writing_store as library
 from ..utils.logger import get_logger
 from ..utils.locale import get_language_instruction
 
@@ -166,8 +167,8 @@ class LocalGraphStore:
 
     def delete_graph(self, graph_id: str) -> None:
         path = self.graph_path(graph_id)
-        if os.path.exists(path):
-            os.remove(path)
+        if library.exists(path):
+            library.remove(path)
 
     def set_ontology(self, graph_id: str, ontology: Dict[str, Any]) -> None:
         data = self._load_graph(graph_id)
@@ -357,9 +358,9 @@ class LocalGraphStore:
 
     def _load_graph(self, graph_id: str) -> Dict[str, Any]:
         path = self.graph_path(graph_id)
-        if not os.path.exists(path):
+        if not library.exists(path):
             raise FileNotFoundError(f"本地图谱不存在: {graph_id}")
-        with open(path, 'r', encoding='utf-8') as f:
+        with library.reader(path) as f:
             return json.load(f)
 
     def _save_graph(self, data: Dict[str, Any]) -> None:
@@ -367,10 +368,7 @@ class LocalGraphStore:
         if not graph_id:
             raise ValueError("graph_id 不能为空")
         os.makedirs(self.graph_dir, exist_ok=True)
-        tmp = self.graph_path(graph_id) + '.tmp'
-        with open(tmp, 'w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, self.graph_path(graph_id))
+        library.atomic_write_json(self.graph_path(graph_id), data)
 
     def _extract_graph_items(self, text: str, ontology: Dict[str, Any]) -> Dict[str, Any]:
         if not text.strip():

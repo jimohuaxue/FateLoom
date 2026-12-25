@@ -5,6 +5,7 @@ from dotenv import set_key
 from openai import OpenAI
 from . import settings_bp
 from ..config import Config
+from .. import writing_store
 
 
 def _mask_key(key):
@@ -110,7 +111,7 @@ def _build_timeline_database_url(host, port, base_url=None):
 
 @settings_bp.route('', methods=['GET'])
 def get_settings():
-    timeline_db = _parse_timeline_database_url(Config.TIMELINE_DATABASE_URL)
+    timeline_db = _parse_timeline_database_url('' if writing_store.current else Config.TIMELINE_DATABASE_URL)
     return jsonify({
         'success': True,
         'data': {
@@ -120,6 +121,7 @@ def get_settings():
             'llm_timeout_seconds': Config.LLM_TIMEOUT_SECONDS,
             'llm_max_tokens': Config.LLM_MAX_TOKENS,
             'has_llm_key': bool(Config.LLM_API_KEY),
+            'storage_engine': writing_store.current.engine if writing_store.current else 'files',
             'timeline_database_host': timeline_db['host'],
             'timeline_database_port': timeline_db['port'],
             'local_graph_dir': Config.LOCAL_GRAPH_DIR or '',
@@ -165,7 +167,7 @@ def save_settings():
     }
 
     for field, env_var in string_field_map.items():
-        if field not in data:
+        if field not in data or (field == 'local_graph_dir' and writing_store.current):
             continue
         value = data.get(field, '')
         if value is None or '****' in str(value):
@@ -222,7 +224,7 @@ def save_settings():
 
     timeline_host = (data.get('timeline_database_host') or '').strip()
     timeline_port = (data.get('timeline_database_port') or '').strip()
-    if timeline_host or timeline_port:
+    if not writing_store.current and (timeline_host or timeline_port):
         try:
             timeline_url = _build_timeline_database_url(timeline_host, timeline_port)
         except ValueError as exc:

@@ -41,6 +41,14 @@ def create_app(config_class=Config):
     """Flask应用工厂函数"""
     app = Flask(__name__, static_folder=None)
     app.config.from_object(config_class)
+    from . import writing_store
+    mode = app.config['STORAGE']
+    if mode == 'auto' and (app.config['TIMELINE_DATABASE_URL'] or app.config['LOCAL_GRAPH_DIR']):
+        # Existing custom graph paths and external timelines need an explicit migration.
+        mode = 'files'
+    if mode in ('postgres', 'sqlite') and app.config['LOCAL_GRAPH_DIR']:
+        raise RuntimeError('Migrate custom graph files to local_graphs before enabling SQL storage')
+    writing_store.configure(app.config['UPLOAD_FOLDER'], mode, app.config['DATABASE_URL'])
     
     # 设置JSON编码：确保中文直接显示（而不是 \uXXXX 格式）
     # Flask >= 2.3 使用 app.json.ensure_ascii，旧版本使用 JSON_AS_ASCII 配置
@@ -96,7 +104,8 @@ def create_app(config_class=Config):
     # 初始化长篇时间线数据库（如果启用了 PostgreSQL）
     try:
         from .services.longform_timeline_store import LongformTimelineStore
-        LongformTimelineStore.initialize()
+        if not writing_store.current:
+            LongformTimelineStore.initialize()
     except Exception as exc:
         logger.warning(f"长篇时间线数据库初始化跳过: {exc}")
     
