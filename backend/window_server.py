@@ -7,10 +7,17 @@ import sys
 import threading
 
 
-def serve():
-    nonce = sys.stdin.buffer.readline(80).strip()
-    if len(nonce) != 64:
+def read_nonce(stream):
+    # Framework's redirected StreamWriter may emit a UTF-8 preamble before
+    # our ASCII bytes. Accept one preamble, never extra or non-hex data.
+    nonce = stream.readline(80).removeprefix(b'\xef\xbb\xbf').rstrip(b'\r\n')
+    if len(nonce) != 64 or any(c not in b'0123456789abcdef' for c in nonce):
         raise ValueError('Start the desktop application using FateLoom.exe')
+    return nonce
+
+
+def serve():
+    nonce = read_nonce(sys.stdin.buffer)
     console = sys.stdout
     sys.stdout = sys.stderr
     root = Path(__file__).resolve().parent

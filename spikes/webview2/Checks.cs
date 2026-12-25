@@ -39,7 +39,25 @@ internal static class Checks
         var engine = new Engine(System.IO.Path.GetFullPath(args[0]), data);
         using (engine)
         {
-            engine.StartAsync().GetAwaiter().GetResult();
+            try { engine.StartAsync().GetAwaiter().GetResult(); }
+            catch (Exception)
+            {
+                // Diagnostics for this test's fresh, credential-free temporary profile only.
+                string log = System.IO.Path.Combine(data, "logs", "desktop.log");
+                if (System.IO.File.Exists(log))
+                {
+                    using (var stream = System.IO.File.Open(log, System.IO.FileMode.Open,
+                              System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite))
+                    using (var reader = new System.IO.StreamReader(stream))
+                    {
+                        string line;
+                        while ((line = reader.ReadLine()) != null)
+                            if (Regex.IsMatch(line, @"^[a-zA-Z.]+(?:Error|Exception):"))
+                                Console.Error.WriteLine("Engine: " + line.Replace(engine.Window.Nonce, "[redacted]"));
+                    }
+                }
+                throw;
+            }
             using (var client = new System.Net.WebClient { Proxy = null })
             {
                 try { client.DownloadString(engine.Window.Home + "health"); throw new Exception("accepted unsigned"); }

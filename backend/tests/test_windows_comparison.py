@@ -81,3 +81,16 @@ def test_framework_compiler_receives_output_options_before_source_files(tmp_path
         assert [Path(cmd[i]).name for i in sources] == ['WindowProtocol.cs', 'Engine.cs', main]
         assert any(arg.startswith('-out:') for arg in cmd[:sources[0]])
         assert all(arg.endswith('.cs') for arg in cmd[sources[0]:])
+
+
+def test_native_window_handshake_with_redirected_utf8_stdin(monkeypatch):
+    import io
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
+    from window_server import read_nonce
+    expected = b'abcdef01' * 8
+    for prefix in [b'', b'\xef\xbb\xbf']:
+        stream = io.BytesIO(prefix + expected + b'\r\nnext')
+        assert read_nonce(stream) == expected and stream.read() == b'next'
+    for invalid in (expected[:-1], expected + b'0', b'z' * 64, b'\xef\xbb\xbf' * 2 + expected):
+        with pytest.raises(ValueError):
+            read_nonce(io.BytesIO(invalid + b'\n'))
