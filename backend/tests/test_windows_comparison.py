@@ -61,3 +61,23 @@ def test_comparison_reports_separate_first_launch_and_median(compare):
     assert compare.summary(rows) == dict(first_ms=8300, reopen_ms=4100, home_mib=253, writing_mib=253)
     with pytest.raises(ValueError):
         compare.summary(rows[1:])
+
+
+def test_framework_compiler_receives_output_options_before_source_files(tmp_path, monkeypatch):
+    # The .NET Framework csc treats -out after a source as a new module.
+    import importlib.util
+    folder = Path(__file__).resolve().parents[2] / 'spikes/webview2'
+    monkeypatch.syspath_prepend(str(folder))
+    spec = importlib.util.spec_from_file_location('shell_builder', folder / 'build.py')
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    calls = []
+    monkeypatch.setattr(builder.subprocess, 'run', lambda cmd, check: calls.append(list(map(str, cmd))))
+    builder.compile_shell(tmp_path, None)
+    compiles = [cmd for cmd in calls if any(arg.endswith('.cs') for arg in cmd)]
+    assert len(compiles) == 2
+    for cmd, main in zip(compiles, ('Checks.cs', 'Shell.cs')):
+        sources = [i for i, arg in enumerate(cmd) if arg.endswith('.cs')]
+        assert [Path(cmd[i]).name for i in sources] == ['WindowProtocol.cs', 'Engine.cs', main]
+        assert any(arg.startswith('-out:') for arg in cmd[:sources[0]])
+        assert all(arg.endswith('.cs') for arg in cmd[sources[0]:])

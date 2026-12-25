@@ -51,14 +51,16 @@ def compile_shell(app, mono_root):
     else:
         mono = 'mono'
         command = ['mcs', '-sdk:4.8']
-    common = command + ['-nologo', '-platform:x64', '-optimize+', '-warnaserror+', HERE / 'WindowProtocol.cs', HERE / 'Engine.cs']
+    # Framework csc starts a separate output if -out follows a source file.
+    common = command + ['-nologo', '-platform:x64', '-optimize+', '-warnaserror+']
+    sources = [HERE / 'WindowProtocol.cs', HERE / 'Engine.cs']
     test = app.parent / 'Checks.exe'
-    subprocess.run(common + ['-out:' + str(test), HERE / 'Checks.cs'], check=True)
+    subprocess.run(common + ['-out:' + str(test), *sources, HERE / 'Checks.cs'], check=True)
     subprocess.run([test] if os.name == 'nt' else [mono, test], check=True)
     subprocess.run(common + ['-target:winexe', '-out:' + str(app / 'FateLoom.exe'),
                    '-win32icon:' + str(ROOT / 'frontend/public/favicon.ico'),
                    '-r:System.Windows.Forms.dll', '-r:System.Drawing.dll',
-                   *['-r:' + str(app / lib) for lib in LIBS], HERE / 'Shell.cs'], check=True)
+                   *['-r:' + str(app / lib) for lib in LIBS], *sources, HERE / 'Shell.cs'], check=True)
     (app / 'FateLoom.exe.config').write_text(
         '<configuration><startup><supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.8"/></startup></configuration>\n', encoding='utf-8')
 
