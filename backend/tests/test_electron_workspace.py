@@ -37,6 +37,9 @@ def test_instrument_only_a_disposable_copy(workspace, tmp_path):
     workspace.instrument(engine)
     assert 'workspace_check.js' in page.read_text()
     assert 'workspace_check.js' not in orig.read_text()
+    assert (engine / 'backend/interruption_fixture.py').is_file()
+    assert (engine / 'frontend/dist/interruption_check.js').is_file()
+    assert 'interruption_fixture' not in orig.read_text()
     compile(entry.read_text(encoding='utf-8'), str(entry), 'exec')
     assert 'window_only' in entry.read_text(encoding='utf-8')
     with pytest.raises(ValueError):

@@ -77,7 +77,10 @@
                   <button class="danger-btn discard-draft" :disabled="savingChapter || regeneratingChapter" @click="confirmDiscard">{{ t('novel.recovery.discard') }}</button>
                 </div>
               </div>
-              <p v-if="chapterData.status === 'failed'" class="diff-error">{{ t('novel.recovery.chapterFailed') }}</p>
+              <p v-if="chapterData.status === 'failed' && !regeneratingChapter" role="alert" class="diff-error">
+                {{ chapterData.generation_failure === 'interrupted' ? t('novel.recovery.interrupted') :
+                   chapterData.generation_failure === 'missing' ? t('novel.recovery.missing') : t('novel.recovery.chapterFailed') }}
+              </p>
               <input v-model="editableTitle" :disabled="editorLocked" @input="onEdit" class="review-title-input" :placeholder="$t('novel.step4.chapterReview')" />
               <textarea v-model="editableSummary" :disabled="editorLocked" @input="onEdit" class="review-summary-input" :placeholder="$t('novel.step4.chapterSummary')"></textarea>
               <div class="review-stats">
@@ -101,11 +104,12 @@
               <textarea v-model="editableDraftText" :disabled="editorLocked" @input="onEdit" class="draft-editor"></textarea>
               <div class="review-actions inline-actions">
                 <button class="btn-secondary save-manuscript" @click="saveChapterEdits" :disabled="editorLocked || !dirty">{{ savingChapter ? '...' : t('novel.recovery.save') }}</button>
-                <button class="danger-btn" @click="regenerateCurrentChapter" :disabled="mustSave || regeneratingChapter || chapterData?.generation_task_id">
+                <button class="danger-btn" @click="regenerateCurrentChapter" :disabled="replacementBlocked">
                   {{ regeneratingChapter ? $t('novel.step4.regeneratingChapter') : $t('novel.step4.regenerateChapter') }}
                 </button>
               </div>
               <p v-if="dirty || recovery" class="writeback-desc">{{ t('novel.recovery.draftHelp') }}</p>
+              <p v-if="narrativeDirty" class="writeback-desc">{{ t('novel.step4.narrativeEditsHelp') }}</p>
               <div v-if="regeneratingChapter" class="regenerate-progress">
                 <div class="regenerate-progress-head">
                   <span>{{ regenerateProgressMessage || $t('novel.step4.regeneratingChapter') }}</span>
@@ -115,7 +119,10 @@
                   <div class="progress-bar" :style="{ width: regenerateProgress + '%' }"></div>
                 </div>
               </div>
-              <div v-if="regenerateError" class="diff-error regenerate-error">{{ regenerateError }}</div>
+              <div v-if="regenerateError" class="diff-error regenerate-error" role="alert">
+                {{ regenerateError }}
+                <button v-if="refreshRequired" class="btn-secondary" @click="reloadGeneration">{{ t('novel.recovery.refresh') }}</button>
+              </div>
               <p class="writeback-desc">{{ $t('novel.step4.regenerateChapterDesc') }}</p>
             </div>
 
@@ -157,14 +164,15 @@
                   <span class="history-action">{{ $t('novel.step4.viewCheckpointDiff') }}</span>
                 </button>
               </div>
-              <div v-if="versionDiff || selectedVersionId" class="diff-viewer version-diff-viewer">
+              <div v-if="selectedVersionId" class="diff-viewer version-diff-viewer">
                 <div class="diff-header">
-                  <span>{{ selectedVersionId || $t('novel.step4.chapterVersionDiff') }}</span>
-                  <button class="danger-btn tiny-btn" @click="restoreSelectedVersion" :disabled="mustSave || regeneratingChapter || restoringVersion || !selectedVersionId">
+                  <span>{{ selectedVersionId }}</span>
+                  <button class="danger-btn tiny-btn" @click="restoreSelectedVersion" :disabled="!canRestoreVersion">
                     {{ restoringVersion ? '...' : $t('novel.step4.restoreChapterVersion') }}
                   </button>
                 </div>
                 <pre v-if="versionDiff" class="diff-content">{{ versionDiff }}</pre>
+                <div v-else-if="versionPreview.diff === ''" class="diff-empty">{{ t('novel.step4.noVersionChanges') }}</div>
                 <div v-else class="diff-empty">{{ versionDiffLoading ? $t('common.loading') : $t('novel.step4.noDiffLoaded') }}</div>
               </div>
             </div>
@@ -190,11 +198,11 @@
                     <span class="state-name">{{ npc.name || `Character ${idx + 1}` }}</span>
                     <div v-if="npc.current_emotion || npc.emotion" class="state-detail">
                       <span class="detail-key">{{ $t('novel.step2.charCardEmotion') }}:</span>
-                      <input class="detail-input" :value="npc.current_emotion || npc.emotion || ''" @input="updateNarrativeField(['character_states', idx, 'current_emotion'], $event.target.value)" />
+                      <input class="detail-input" :disabled="editorLocked" :value="npc.current_emotion || npc.emotion || ''" @input="updateNarrativeField(['character_states', idx, 'current_emotion'], $event.target.value)" />
                     </div>
                     <div v-if="npc.current_goal || npc.goal_update" class="state-detail">
                       <span class="detail-key">Goal:</span>
-                      <input class="detail-input" :value="npc.current_goal || npc.goal_update || ''" @input="updateNarrativeField(['character_states', idx, 'current_goal'], $event.target.value)" />
+                      <input class="detail-input" :disabled="editorLocked" :value="npc.current_goal || npc.goal_update || ''" @input="updateNarrativeField(['character_states', idx, 'current_goal'], $event.target.value)" />
                     </div>
                     <div v-if="npc.relationship_changes || npc.relationship_update" class="state-detail">
                       <span class="detail-key">{{ $t('novel.step4.relationshipLabel') }}:</span>
@@ -210,15 +218,15 @@
                 <div class="foreshadowing-list">
                   <div v-for="(fs, idx) in narrativeStateUpdate.foreshadowing" :key="idx" class="foreshadowing-item">
                     <span class="fs-type" :class="fs.type || 'planted'">{{ fs.type || 'planted' }}</span>
-                    <input class="detail-input fs-input" :value="fs.description || fs.content || ''" @input="updateNarrativeField(['foreshadowing', idx, 'description'], $event.target.value)" />
+                    <input class="detail-input fs-input" :disabled="editorLocked" :value="fs.description || fs.content || ''" @input="updateNarrativeField(['foreshadowing', idx, 'description'], $event.target.value)" />
                   </div>
                 </div>
               </div>
 
               <!-- Timeline Changes -->
-              <div v-if="narrativeStateUpdate.timeline" class="state-block">
+              <div v-if="narrativeStateUpdate.timeline != null" class="state-block">
                 <h3 class="state-label">{{ $t('novel.step4.timelineLabel') }}</h3>
-                <textarea class="timeline-editor" :value="formatJson(narrativeStateUpdate.timeline)" @input="updateNarrativeField(['timeline'], $event.target.value)" />
+                <textarea class="timeline-editor" :disabled="editorLocked" :value="formatJson(narrativeStateUpdate.timeline)" @input="updateNarrativeField(['timeline'], $event.target.value)" />
               </div>
 
               <!-- Reader Known Facts -->
@@ -226,7 +234,7 @@
                 <h3 class="state-label">{{ $t('novel.step4.readerFactsLabel') }}</h3>
                 <ul class="facts-list">
                   <li v-for="(fact, idx) in narrativeStateUpdate.reader_known_facts" :key="idx">
-                    <input class="detail-input" :value="fact" @input="updateNarrativeField(['reader_known_facts', idx], $event.target.value)" />
+                    <input class="detail-input" :disabled="editorLocked" :value="fact" @input="updateNarrativeField(['reader_known_facts', idx], $event.target.value)" />
                   </li>
                 </ul>
               </div>
@@ -242,6 +250,9 @@
                 </button>
                 <button class="btn-secondary" @click="skipWriteBack">
                   {{ $t('novel.chapter.rejectState') }}
+                </button>
+                <button v-if="narrativeDirty" class="btn-secondary" :disabled="editorLocked" @click="resetNarrativeEdits">
+                  {{ t('novel.step4.resetNarrativeEdits') }}
                 </button>
               </div>
             </div>
@@ -263,7 +274,7 @@
                     <button class="btn-secondary tiny-btn" @click="loadCheckpointDiff" :disabled="diffLoading || rollingBack">
                       {{ diffLoading ? '...' : $t('novel.step4.refreshDiff') }}
                     </button>
-                    <button class="danger-btn tiny-btn" @click="rollbackState" :disabled="mustSave || regeneratingChapter || rollingBack || !canRollback">
+                    <button class="danger-btn tiny-btn" @click="rollbackState" :disabled="replacementBlocked || !canRollback">
                       {{ rollingBack ? '...' : $t('novel.step4.rollbackState') }}
                     </button>
                   </div>
@@ -366,7 +377,7 @@
               <button class="btn-secondary" @click="goToCheckpointOverview">
                 {{ $t('novel.step4.checkpointOverview') }}
               </button>
-              <button class="danger-btn" @click="regenerateCurrentChapter" :disabled="mustSave || regeneratingChapter || chapterData?.generation_task_id">
+              <button class="danger-btn" @click="regenerateCurrentChapter" :disabled="replacementBlocked">
                 {{ regeneratingChapter ? $t('novel.step4.regeneratingChapter') : $t('novel.step4.regenerateChapter') }}
               </button>
               <button class="btn-primary" @click="goToInteraction">
@@ -452,16 +463,19 @@ const editableDraftText = ref('')
 const chapterVersions = ref([])
 const versionsLoading = ref(false)
 const versionError = ref('')
-const selectedVersionId = ref('')
-const versionDiff = ref('')
-const versionDiffLoading = ref(false)
+const versionPreview = ref(null)
+const selectedVersionId = computed(() => versionPreview.value?.versionId || '')
+const versionDiff = computed(() => versionPreview.value?.diff ?? '')
+const versionDiffLoading = computed(() => Boolean(versionPreview.value?.loading))
 const restoringVersion = ref(false)
 const regeneratingChapter = ref(false)
 const regenerateTaskId = ref('')
 const regenerateProgress = ref(0)
 const regenerateProgressMessage = ref('')
 const regenerateError = ref('')
+const refreshRequired = ref(false)
 let regenerateTimer = null
+let generationEpoch = 0
 const confirmDialog = ref({
   open: false,
   title: '',
@@ -476,6 +490,12 @@ const currentCheckpointId = computed(() => {
 })
 
 const editableNarrativeState = ref(null)
+const initialNarrativeState = ref('null')
+const narrativeDirty = computed(() => JSON.stringify(editableNarrativeState.value) !== initialNarrativeState.value)
+
+function resetNarrativeEdits() {
+  editableNarrativeState.value = JSON.parse(initialNarrativeState.value)
+}
 
 const narrativeStateUpdate = computed(() => {
   if (editableNarrativeState.value) return editableNarrativeState.value
@@ -489,7 +509,7 @@ const hasStateChanges = computed(() => {
   return !!(
     (ns.character_states && ns.character_states.length) ||
     (ns.foreshadowing && ns.foreshadowing.length) ||
-    (ns.timeline) ||
+    ns.timeline != null ||
     (ns.reader_known_facts && ns.reader_known_facts.length)
   )
 })
@@ -558,15 +578,24 @@ const toggleMaximize = (target) => {
   }
 }
 
+let loadEpoch = 0
 const loadData = async () => {
+  const epoch = ++loadEpoch
+  confirmDialog.value.open = false
+  versionPreview.value = null
+  restoringVersion.value = false
+  diffLoading.value = historyLoading.value = versionsLoading.value = false
+  const chapterId = currentChapterId.value
   loading.value = true
   error.value = ''
   try {
     const projRes = await getNovelProject(currentProjectId.value)
+    if (epoch !== loadEpoch) return
     if (projRes.success) {
       projectData.value = projRes.data
       if (projRes.data.graph_id) {
-        await loadGraph(projRes.data.graph_id).catch(() => {})
+        await loadGraph(projRes.data.graph_id)
+        if (epoch !== loadEpoch) return
       }
     } else {
       error.value = projRes.error || 'Failed to load project'
@@ -574,7 +603,8 @@ const loadData = async () => {
       return
     }
 
-    const chapRes = await getChapter(currentChapterId.value)
+    const chapRes = await getChapter(chapterId)
+    if (epoch !== loadEpoch) return
     if (chapRes.success) {
       chapterData.value = chapRes.data
       savedAt = null
@@ -583,8 +613,11 @@ const loadData = async () => {
       draftError.value = ''
       draftStatus.value = ''
       try {
-        recovery.value = (await getRecoveryDraft(currentChapterId.value)).data
+        const draft = await getRecoveryDraft(chapterId)
+        if (epoch !== loadEpoch) return
+        recovery.value = draft.data
       } catch {
+        if (epoch !== loadEpoch) return
         draftError.value = t('novel.recovery.draftUnreadable')
       }
       if (chapRes.data.generation_task_id && !regeneratingChapter.value) {
@@ -595,7 +628,8 @@ const loadData = async () => {
       editableTitle.value = chapRes.data?.title || ''
       editableSummary.value = chapRes.data?.summary || ''
       editableDraftText.value = chapRes.data?.draft_text || chapRes.data?.draft || ''
-      editableNarrativeState.value = chapRes.data?.narrative_state_update ? JSON.parse(JSON.stringify(chapRes.data.narrative_state_update)) : null
+      initialNarrativeState.value = JSON.stringify(chapRes.data.narrative_state_update ?? null)
+      resetNarrativeEdits()
       checkpointDiff.value = ''
       diffError.value = ''
       rollbackMessage.value = ''
@@ -603,39 +637,42 @@ const loadData = async () => {
       checkpointHistory.value = []
       selectedCheckpointId.value = currentCheckpointId.value
       try {
-        const logRes = await getChapterAgentLog(currentChapterId.value)
+        const logRes = await getChapterAgentLog(chapterId)
+        if (epoch !== loadEpoch) return
         if (logRes.success) {
           agentLogs.value = logRes.data?.logs || []
         }
       } catch (_) {
         // agent logs are optional
       }
+      if (epoch !== loadEpoch) return
       if (chapRes.data?.narrative_state_checkpoint?.diff) {
         await loadCheckpointDiff()
       }
-      await loadCheckpointHistory()
-      await loadChapterVersions()
+      if (epoch === loadEpoch) await loadCheckpointHistory()
+      if (epoch === loadEpoch) await loadChapterVersions()
     } else {
       error.value = chapRes.error || 'Failed to load chapter'
     }
   } catch (e) {
-    error.value = e.message || 'An error occurred'
+    if (epoch === loadEpoch) error.value = e.message || 'An error occurred'
   } finally {
-    loading.value = false
+    if (epoch === loadEpoch) loading.value = false
   }
 }
 
 const loadGraph = async (graphId) => {
+  const epoch = loadEpoch
   graphLoading.value = true
   try {
     const res = await getGraphData(graphId)
-    if (res.success) {
+    if (epoch === loadEpoch && res.success) {
       graphData.value = res.data
     }
   } catch (e) {
     console.warn('Failed to load graph:', e)
   } finally {
-    graphLoading.value = false
+    if (epoch === loadEpoch) graphLoading.value = false
   }
 }
 
@@ -776,17 +813,20 @@ const loadCheckpointDiff = async () => {
   if (!currentChapterId.value) return
   diffLoading.value = true
   diffError.value = ''
+  const epoch = loadEpoch
   try {
     const res = await getChapterCheckpointDiff(currentChapterId.value)
+    if (epoch !== loadEpoch) return
     if (res?.success) {
       checkpointDiff.value = res.data?.diff || ''
     } else {
       diffError.value = res?.error || t('novel.step4.loadDiffFailed')
     }
   } catch (e) {
+    if (epoch !== loadEpoch) return
     diffError.value = e.message || t('novel.step4.loadDiffFailed')
   } finally {
-    diffLoading.value = false
+    if (epoch === loadEpoch) diffLoading.value = false
   }
 }
 
@@ -794,8 +834,10 @@ const loadCheckpointHistory = async () => {
   if (!currentChapterId.value) return
   historyLoading.value = true
   historyError.value = ''
+  const epoch = loadEpoch
   try {
     const res = await listChapterCheckpoints(currentChapterId.value)
+    if (epoch !== loadEpoch) return
     if (res?.success) {
       checkpointHistory.value = res.data?.checkpoints || []
       selectedCheckpointId.value = res.data?.current_checkpoint_id || checkpointHistory.value[0]?.checkpoint_id || selectedCheckpointId.value
@@ -809,9 +851,10 @@ const loadCheckpointHistory = async () => {
       historyError.value = res?.error || t('novel.step4.loadHistoryFailed')
     }
   } catch (e) {
+    if (epoch !== loadEpoch) return
     historyError.value = e.message || t('novel.step4.loadHistoryFailed')
   } finally {
-    historyLoading.value = false
+    if (epoch === loadEpoch) historyLoading.value = false
   }
 }
 
@@ -820,8 +863,10 @@ const loadCheckpointDiffById = async (checkpointId) => {
   diffLoading.value = true
   diffError.value = ''
   selectedCheckpointId.value = checkpointId
+  const epoch = loadEpoch
   try {
     const res = await getChapterCheckpointDiffById(currentChapterId.value, checkpointId)
+    if (epoch !== loadEpoch) return
     if (res?.success) {
       checkpointDiff.value = res.data?.diff || ''
       rollbackMessage.value = ''
@@ -829,24 +874,27 @@ const loadCheckpointDiffById = async (checkpointId) => {
       diffError.value = res?.error || t('novel.step4.loadDiffFailed')
     }
   } catch (e) {
+    if (epoch !== loadEpoch) return
     diffError.value = e.message || t('novel.step4.loadDiffFailed')
   } finally {
-    diffLoading.value = false
+    if (epoch === loadEpoch) diffLoading.value = false
   }
 }
 
 const rollbackState = async () => {
-  if (!currentChapterId.value || !canRollback.value) return
+  if (!currentChapterId.value || replacementBlocked.value || !canRollback.value) return
+  const epoch = loadEpoch
   confirmDialog.value = {
     open: true,
     title: t('novel.step4.rollbackState'),
     message: t('novel.step4.rollbackConfirm'),
     confirmText: t('common.confirm'),
-    onConfirm: doRollbackState,
+    onConfirm: () => epoch === loadEpoch && doRollbackState(),
   }
 }
 
 const doRollbackState = async () => {
+  if (replacementBlocked.value || !canRollback.value) return
   rollingBack.value = true
   rollbackMessage.value = ''
   diffError.value = ''
@@ -871,140 +919,182 @@ const loadChapterVersions = async () => {
   if (!currentChapterId.value) return
   versionsLoading.value = true
   versionError.value = ''
+  const epoch = loadEpoch
   try {
     const res = await listChapterVersions(currentChapterId.value)
+    if (epoch !== loadEpoch) return
     if (res?.success) {
       chapterVersions.value = res.data?.versions || []
-      if (!selectedVersionId.value && chapterVersions.value.length) {
-        selectedVersionId.value = chapterVersions.value[0].version_id
-      }
     } else {
       versionError.value = res?.error || t('novel.step4.loadChapterVersionsFailed')
     }
   } catch (e) {
+    if (epoch !== loadEpoch) return
     versionError.value = e.message || t('novel.step4.loadChapterVersionsFailed')
   } finally {
-    versionsLoading.value = false
+    if (epoch === loadEpoch) versionsLoading.value = false
   }
 }
 
 const loadVersionDiff = async (versionId) => {
-  if (!currentChapterId.value || !versionId) return
-  selectedVersionId.value = versionId
-  versionDiffLoading.value = true
+  const chapterId = currentChapterId.value
+  if (!chapterId || !versionId) return
+  // Each selection gets a unique preview, even when returning to the same version.
+  versionPreview.value = {chapterId, versionId, loading: true, diff: null}
+  const preview = versionPreview.value
   versionError.value = ''
   try {
-    const res = await getChapterVersionDiff(currentChapterId.value, versionId)
-    if (res?.success) {
-      versionDiff.value = res.data?.diff || ''
+    const res = await getChapterVersionDiff(chapterId, versionId)
+    if (preview !== versionPreview.value) return
+    if (res?.success && typeof res.data?.diff === 'string') {
+      preview.diff = res.data.diff
     } else {
       versionError.value = res?.error || t('novel.step4.loadDiffFailed')
     }
   } catch (e) {
+    if (preview !== versionPreview.value) return
     versionError.value = e.message || t('novel.step4.loadDiffFailed')
   } finally {
-    versionDiffLoading.value = false
+    preview.loading = false
   }
 }
 
+const canRestoreVersion = computed(() => !replacementBlocked.value && versionPreview.value?.diff != null &&
+  versionPreview.value.chapterId === currentChapterId.value)
+
 const restoreSelectedVersion = () => {
-  if (!selectedVersionId.value) return
+  if (!canRestoreVersion.value) return
+  const preview = versionPreview.value
   confirmDialog.value = {
     open: true,
     title: t('novel.step4.restoreChapterVersion'),
     message: t('novel.step4.restoreChapterVersionConfirm'),
     confirmText: t('common.confirm'),
-    onConfirm: doRestoreSelectedVersion,
+    onConfirm: () => doRestoreSelectedVersion(preview),
   }
 }
 
-const doRestoreSelectedVersion = async () => {
-  if (!currentChapterId.value || !selectedVersionId.value) return
+const doRestoreSelectedVersion = async (preview) => {
+  if (!canRestoreVersion.value || preview !== versionPreview.value) return
+  const epoch = loadEpoch
   restoringVersion.value = true
   versionError.value = ''
   try {
-    const res = await restoreChapterVersion(currentChapterId.value, selectedVersionId.value)
+    const res = await restoreChapterVersion(preview.chapterId, preview.versionId)
+    if (epoch !== loadEpoch) return
     if (res?.success) {
       await loadData()
-      await loadChapterVersions()
-      versionDiff.value = ''
     } else {
       versionError.value = res?.error || t('novel.step4.restoreChapterVersionFailed')
     }
   } catch (e) {
+    if (epoch !== loadEpoch) return
     versionError.value = e.message || t('novel.step4.restoreChapterVersionFailed')
   } finally {
-    restoringVersion.value = false
+    if (epoch === loadEpoch) restoringVersion.value = false
   }
 }
 
 const regenerateCurrentChapter = () => {
-  if (!currentChapterId.value || regeneratingChapter.value) return
+  if (!currentChapterId.value || replacementBlocked.value) return
   regenerateError.value = ''
   if (chapterData.value?.narrative_state_confirmed) {
     regenerateError.value = t('novel.step4.regenerateChapterBlocked')
     return
   }
+  const epoch = loadEpoch
+  const chapterId = currentChapterId.value
+  const revision = chapterData.value?.updated_at
   confirmDialog.value = {
     open: true,
     title: t('novel.step4.regenerateChapter'),
     message: t('novel.step4.regenerateChapterConfirm'),
     confirmText: t('novel.step4.regenerateChapter'),
-    onConfirm: doRegenerateCurrentChapter,
+    onConfirm: () => epoch === loadEpoch && doRegenerateCurrentChapter(chapterId, revision),
   }
 }
 
-const doRegenerateCurrentChapter = async () => {
-  if (!currentChapterId.value) return
+const doRegenerateCurrentChapter = async (chapterId, revision) => {
+  if (!chapterId || currentChapterId.value !== chapterId || replacementBlocked.value) return
+  if (chapterData.value?.updated_at !== revision || chapterData.value?.narrative_state_confirmed) return
+  const epoch = ++generationEpoch
   regeneratingChapter.value = true
   regenerateProgress.value = 0
   regenerateProgressMessage.value = t('novel.step4.regeneratingChapter')
   regenerateError.value = ''
   try {
-    const res = await regenerateChapter(currentChapterId.value, {
+    const res = await regenerateChapter(chapterId, {
+      base_updated_at: revision,
       version_reason: 'before manual regeneration from review page',
       chapter_request: chapterData.value?.chapter_request || {},
     })
-    if (res?.success) {
-      regenerateTaskId.value = res.data?.task_id || ''
-      pollRegenerationProgress()
-    } else {
-      regeneratingChapter.value = false
-      regenerateError.value = res?.error || t('novel.step4.regenerateChapterFailed')
-    }
+    if (epoch !== generationEpoch) return
+    if (!res?.success || !res.data?.task_id) return requireRefresh()
+    regenerateTaskId.value = res.data.task_id
+    pollRegenerationProgress()
   } catch (e) {
+    if (epoch !== generationEpoch) return
+    if (!e.status || e.status >= 500) return requireRefresh()
+    if (e.status === 409) return requireRefresh(e.message)
     regeneratingChapter.value = false
     regenerateError.value = e.message || t('novel.step4.regenerateChapterFailed')
   }
 }
 
+function resetGeneration() {
+  ++generationEpoch
+  clearTimeout(regenerateTimer)
+  regenerateTimer = null
+  regeneratingChapter.value = false
+  regenerateTaskId.value = ''
+  regenerateProgress.value = 0
+  regenerateProgressMessage.value = ''
+  regenerateError.value = ''
+  refreshRequired.value = false
+}
+
+const requireRefresh = (message = t('novel.recovery.connection')) => {
+  regeneratingChapter.value = false
+  refreshRequired.value = true
+  regenerateError.value = message
+}
+
+const reloadGeneration = async () => {
+  if (dirty.value || savingChapter.value) return
+  resetGeneration()
+  await loadData()
+}
+
 const pollRegenerationProgress = () => {
-  if (regenerateTimer) clearInterval(regenerateTimer)
-  regenerateTimer = setInterval(async () => {
-    if (!regenerateTaskId.value) return
+  const epoch = ++generationEpoch
+  const taskId = regenerateTaskId.value
+  let misses = 0
+  clearTimeout(regenerateTimer)
+  const check = async () => {
+    if (epoch !== generationEpoch) return
+    let task
     try {
-      const taskRes = await getTaskStatus(regenerateTaskId.value)
-      if (!taskRes?.success) return
-      const task = taskRes.data || {}
-      regenerateProgress.value = task.progress || 0
-      regenerateProgressMessage.value = task.message || ''
-      if (task.status === 'completed') {
-        clearInterval(regenerateTimer)
-        regenerateTimer = null
-        regeneratingChapter.value = false
-        regenerateTaskId.value = ''
-        regenerateProgress.value = 100
-        await loadData()
-      } else if (task.status === 'failed') {
-        clearInterval(regenerateTimer)
-        regenerateTimer = null
-        regeneratingChapter.value = false
-        regenerateError.value = task.error || t('novel.step4.regenerateChapterFailed')
+      task = (await getTaskStatus(taskId)).data
+      if (!['pending', 'processing', 'completed', 'failed'].includes(task?.status)) {
+        throw new Error('Invalid task status')
       }
-    } catch (_) {
-      // keep polling; transient task status failures should not kill the regeneration UI
+    } catch (e) {
+      if (epoch !== generationEpoch) return
+      if (e.status === 404 || ++misses >= 3) return requireRefresh()
+      regenerateTimer = setTimeout(check, misses * 2000)
+      return
     }
-  }, 2000)
+    if (epoch !== generationEpoch) return
+    if (task.status === 'completed' || task.status === 'failed') {
+      // Both outcomes change the server revision and release the generation lock.
+      return reloadGeneration()
+    }
+    misses = 0
+    regenerateProgress.value = task.progress || 0
+    regenerateProgressMessage.value = task.message || ''
+    regenerateTimer = setTimeout(check, 2000)
+  }
+  regenerateTimer = setTimeout(check, 2000)
 }
 
 const confirmWriteBack = async () => {
@@ -1041,9 +1131,10 @@ const recovery = ref(null)
 const draftStatus = ref('')
 const draftError = ref('')
 const dirty = ref(false)
-const editorLocked = computed(() => Boolean(recovery.value || savingChapter.value || regeneratingChapter.value ||
+const editorLocked = computed(() => Boolean(loading.value || refreshRequired.value || recovery.value || savingChapter.value || regeneratingChapter.value ||
   chapterData.value?.generation_task_id || confirming.value || restoringVersion.value || rollingBack.value))
-const mustSave = computed(() => Boolean(dirty.value || recovery.value || savingChapter.value))
+const mustSave = computed(() => Boolean(refreshRequired.value || dirty.value || recovery.value || savingChapter.value))
+const replacementBlocked = computed(() => editorLocked.value || dirty.value || narrativeDirty.value)
 let editRevision = 0
 let syncedRevision = 0
 let savedAt = null
@@ -1119,6 +1210,7 @@ async function saveChapterEdits() {
   try {
     if (pendingSave) await pendingSave
     const res = await updateChapter(currentChapterId.value, {...readEdits(), draft_saved_at: savedAt})
+    versionPreview.value = null
     chapterData.value = res.data
     dirty.value = false
     savedAt = null
@@ -1131,7 +1223,7 @@ async function saveChapterEdits() {
   } finally { savingChapter.value = false }
 }
 function guardClose(event) {
-  if (editRevision !== syncedRevision && dirty.value) {
+  if (narrativeDirty.value || (editRevision !== syncedRevision && dirty.value)) {
     event.preventDefault()
     event.returnValue = true
   }
@@ -1142,23 +1234,28 @@ function shortcut(event) {
     saveChapterEdits()
   }
 }
-onBeforeRouteLeave(async () => {
-  if (savingChapter.value) return false
-  if (!dirty.value || await flushDraft()) return true
-  if (savingChapter.value) return false
-  return window.confirm(t('novel.recovery.notSaved'))
-})
+async function canLeaveEditor(switchingChapter) {
+  if (savingChapter.value || confirming.value || rollingBack.value) return false
+  if (dirty.value && !await flushDraft()) {
+    if (switchingChapter || savingChapter.value || !window.confirm(t('novel.recovery.notSaved'))) return false
+  }
+  return !narrativeDirty.value || window.confirm(t('novel.step4.leaveNarrativeEdits'))
+}
+onBeforeRouteLeave(() => canLeaveEditor(false))
 onBeforeRouteUpdate(async to => {
-  if (savingChapter.value || (dirty.value && !await flushDraft())) return false
-  clearInterval(regenerateTimer)
-  regeneratingChapter.value = false
+  if (!await canLeaveEditor(true)) return false
+  resetGeneration()
+  graphData.value = null
+  graphLoading.value = false
+  agentLogs.value = []
+  chapterVersions.value = []
   currentProjectId.value = to.params.projectId
   currentChapterId.value = to.params.chapterId
   await loadData()
 })
 
 const updateNarrativeField = (path, value) => {
-  if (!editableNarrativeState.value) return
+  if (editorLocked.value || !editableNarrativeState.value) return
   let current = editableNarrativeState.value
   for (let i = 0; i < path.length - 1; i++) {
     current = current[path[i]]
@@ -1202,10 +1299,12 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  ++loadEpoch
+  versionPreview.value = null
   clearTimeout(draftTimer)
   window.removeEventListener('beforeunload', guardClose)
   window.removeEventListener('keydown', shortcut)
-  if (regenerateTimer) clearInterval(regenerateTimer)
+  resetGeneration()
 })
 </script>
 

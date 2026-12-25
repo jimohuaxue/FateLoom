@@ -549,6 +549,11 @@ def _regenerate_locked(chapter_id):
             }), 409
 
         raw_data = request.get_json(silent=True) or {}
+        # Compare under the chapter lock before taking a snapshot or starting a worker.
+        # Older clients omitted this field. An explicit null is not a valid revision.
+        if 'base_updated_at' in raw_data and (not raw_data['base_updated_at'] or
+                                              raw_data['base_updated_at'] != chapter.get('updated_at')):
+            return jsonify(success=False, error=t('novel.recovery.draftConflict')), 409
         schema, error = parse_json_payload(GenerateChapterRequest, {
             **raw_data,
             "project_id": project_id,

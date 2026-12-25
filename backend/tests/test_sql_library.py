@@ -571,3 +571,59 @@ def test_loss_of_server_marker_cannot_make_a_valid_empty_backup(tmp_path, monkey
     with pytest.raises(RuntimeError, match='identity'):
         backup(source, tmp_path / 'silent.zip')
     assert not (tmp_path / 'silent.zip').exists()
+
+
+def test_regeneration_cannot_supersede_a_newer_saved_revision(library, monkeypatch):
+    from types import SimpleNamespace
+    from app.api import novel
+    _, _, client = library
+    pending = []
+    monkeypatch.setattr(novel, 'threading', SimpleNamespace(
+        Thread=lambda **options: SimpleNamespace(start=lambda: pending.append(options['target']))))
+    book = P.create_project('渡口')
+    book['narrative_config'] = {'style': '白描'}
+    P.save_project(book)
+    chapter = C.create_chapter(book['project_id'], 1)
+    base = '/api/novel/chapter/' + chapter['chapter_id']
+    earlier = client.get(base).get_json()['data']['updated_at']
+    current = client.put(base, json={'base_updated_at': earlier, 'draft_text': '另一窗口保存的新稿'}).get_json()['data']
+    versions = C.list_chapter_versions(chapter['chapter_id'])
+    for stale in (earlier, None):
+        response = client.post(base + '/regenerate', json={'base_updated_at': stale})
+        assert response.status_code == 409
+        assert not pending and not TaskManager().list_tasks()
+        assert C.get_chapter(chapter['chapter_id']) == current
+        assert C.list_chapter_versions(chapter['chapter_id']) == versions
+    assert client.post(base + '/regenerate', json={'base_updated_at': current['updated_at']}).status_code == 200
+    assert len(pending) == 1
+
+
+def test_process_dies_inside_four_writing_tasks(library, tmp_path):
+    import subprocess
+    import sys
+    db, root, _ = library
+    project = Path(__file__).resolve().parents[2]
+    profile = tmp_path / '临时 写作库'
+    profile.mkdir()
+    (profile / '.env').touch()
+    env = dict(os.environ, FATELOOM_DATA_DIR=str(profile), FATELOOM_UPLOAD_FOLDER=str(root),
+               FATELOOM_LOG_DIR=str(profile / 'logs'), FATELOOM_STORAGE=db.engine,
+               FATELOOM_DATABASE_URL=db.dsn, LOCAL_GRAPH_DIR='', TIMELINE_DATABASE_URL='none',
+               LLM_API_KEY='', LLM_BOOST_API_KEY='', FLASK_DEBUG='false')
+    program = """
+import os, sys
+sys.path[:0] = sys.argv[1:3]
+from app import create_app
+from interruption_fixture import install, verify_restart
+app = create_app()
+first = sys.argv[3] == 'start'
+state = install(app, first)
+if first:
+    os._exit(73)  # Abandon all four live worker threads, no cleanup hooks.
+verify_restart(app.test_client(), state)
+"""
+    for action, expected in [('start', 73), ('reopen', 0)]:
+        run = subprocess.run([sys.executable, '-I', '-B', '-X', 'utf8', '-c', program,
+                              str(project / 'backend'), str(project / 'scripts/windows'), action],
+                             cwd=profile, env=env, capture_output=True, text=True, timeout=85)
+        assert run.returncode == expected, run.stderr[-1300:]

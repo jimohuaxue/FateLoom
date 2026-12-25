@@ -150,7 +150,9 @@ utils.py        共享工具与 legacy helper
 
 `/api/novel/chapter/<chapter_id>/draft` 支持 `GET`、`PUT`、`DELETE`。每章一份 `recovery-draft.json`，与 `chapter.json` 和版本快照分开。`GET` 返回暂存稿或 `data: null`。`PUT` 需要 `title`、`summary`、`draft_text`、`base_updated_at`（打开时章节的 `updated_at`），以及上次暂存返回的 `saved_at`（首次为 null）。`DELETE` 通过 JSON 提交当前 `saved_at`。保存到正文的 `PUT /api/novel/chapter/<chapter_id>` 使用 `base_updated_at` 与 `draft_saved_at` 校验，成功后清除对应暂存。冲突返回 409，不自动覆盖另一窗口。旧客户端仍能使用原来的正文更新接口。
 
-当前进度由单进程中的后台线程执行，文件锁也只在进程内生效；不要让多个后端进程同时指向同一份作品目录。
+`POST /api/novel/chapter/<chapter_id>/regenerate` 应提交当前正文的 `base_updated_at`。版本过期、存在暂存稿或任务仍在执行时返回 409，且不会产生新版本或启动模型。为兼容旧客户端，省略该字段时不校验正文版本。请求结果不明时，先通过 `GET /api/novel/chapter/<chapter_id>` 读取 `generation_task_id`，不要自动重发生成请求。
+
+任务在单个后端进程的线程内执行。重启后，未完成的任务会标为失败并清除进度。重新打开项目或章节时，`task_failure.reason` 或 `generation_failure` 会说明中断原因。读取状态不会重新调用模型，作者需手动重试。请勿让多个后端进程同时指向同一份作品目录。
 
 ### 6.2 Project Checkpoint
 

@@ -97,3 +97,20 @@ def test_display_desktop_version_on_home():
         assert '{version}' in labels['home']['version']
     assert 'VITE_FATELOOM_VERSION' in (ROOT / 'scripts/windows/build_desktop.py').read_text()
     assert 'VITE_FATELOOM_VERSION' in (ROOT / 'frontend/src/views/Home.vue').read_text()
+
+
+@pytest.mark.parametrize('tool', ['workspace_check.js', 'interruption_fixture.py', 'interruption_check.js'])
+def test_never_publish_test_instrumentation(tmp_path, release, tool):
+    version, sha = release.desktop_version(), 'a' * 40
+    base, dest = tmp_path / 'jobs', tmp_path / 'release'
+    fixture_artifacts(base, version, sha)
+    folder = base / 'FateLoom-writing-Windows-x64'
+    archive = next(folder.glob('*Portable.zip'))
+    with ZipFile(archive, 'a') as payload:
+        payload.writestr('FateLoom/resources/engine/backend/' + tool, b'test')
+    checks = ''.join(hashlib.sha256(p.read_bytes()).hexdigest() + '  ' + p.name + '\n'
+                     for p in folder.iterdir() if p.suffix != '.txt')
+    (folder / 'SHA256SUMS.txt').write_text(checks, encoding='ascii')
+    with pytest.raises(ValueError, match='private files'):
+        release.collect('v' + version, sha, base, dest)
+    assert not dest.exists()

@@ -60,7 +60,9 @@ def collect(tag, sha, base, dest):
                 raise ValueError('Packaged application version mismatch')
             if ('FateLoom/resources/engine/runtime/Lib/site-packages/oasis/__init__.py' in paths) != (label == 'Full'):
                 raise ValueError('Wrong edition')
-            if any(name.endswith(('/.env', '/workspace_check.js', '/fateloom.sqlite3')) for name in paths):
+            forbidden = ('/.env', '/workspace_check.js', '/interruption_fixture.py',
+                         '/interruption_check.js', '/fateloom.sqlite3')
+            if any(name.lower().endswith(forbidden) for name in paths):
                 raise ValueError('Test data or private files in download')
         with ZipFile(folder / source) as archive:
             if archive.comment != sha.encode('ascii') or 'FateLoom/LICENSE' not in archive.namelist() or archive.testzip():

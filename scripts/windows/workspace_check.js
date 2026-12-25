@@ -23,6 +23,11 @@
     return round
   }
   try {
+    const state = await json('/__interruption')
+    if (state.cases) {
+      const { checkRecovery } = await import('/interruption_check.js')
+      return await checkRecovery({ $, wait, pause, signal, json, state })
+    }
     if (location.pathname === '/') {
       await wait(() => $('.hero-status-row')?.innerText.includes('SQLite') && $('.hero-logo')?.naturalWidth, 'SQLite homepage')
       if ((await json('/api/system/ready')).storage !== 'sqlite') throw Error('Missing SQLite')

@@ -19,7 +19,7 @@ git tag "v$version"
 git push origin "refs/tags/v$version"
 ```
 
-3. [Windows desktop](https://github.com/jimohuaxue/FateLoom/actions/workflows/windows.yml) 验证标签与版本号、提交来源、前后端测试和两个 Windows x64 构建。安装测试会验证导入、存储和备份恢复；界面测试对安装目录的临时副本执行两次启动、编辑、草稿、保存及导出，不使用付费模型。
+3. [Windows desktop](https://github.com/jimohuaxue/FateLoom/actions/workflows/windows.yml) 验证标签与版本号、提交来源、前后端测试和两个 Windows x64 构建。安装测试会验证导入、存储和备份恢复；界面测试在安装目录的临时副本中验证编辑、暂存、保存及导出。随后让图谱、角色卡、叙事配置和章节重生成同时停在模拟模型请求处，强制结束测试进程树。在中文路径下重开，确认用户点击前没有模型请求，四个按钮各自只重试对应阶段，并核对原稿、暂存稿与版本。全程不使用付费模型。
 4. 只有版本标签触发的发布任务有 `contents: write` 权限。校验两个构建的 SHA-256、Electron 结构、版本、推演依赖与源码提交后，将已测试的文件原样改为稳定文件名并发布到 GitHub Releases。`releases/latest/download/` 的链接可跨版本复用；每个版本自己的链接由标签区分。若失败，检查失败步骤及已有草稿，不要移动已发布的标签。
 
 普通 `main` 推送和手动构建只生成保留 14 天的 Actions 产物，不发布 Release。手动可选 `writing`、`full`、`both`。镜像发布独立使用 `docker-v*` 标签或手动触发。

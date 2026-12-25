@@ -1,4 +1,4 @@
-"""Launch a disposable copy of the packaged Electron GUI twice on a clean Windows runner."""
+"""Check clean and forced restarts with a disposable copy of the installed Electron GUI."""
 import argparse
 import ctypes
 import os
@@ -48,6 +48,8 @@ def instrument(engine):
     hook = '    app = create_app()'
     if source.count(hook) != 1 or html.count('</body>') != 1 or 'workspace_check.js' in html:
         raise ValueError('Unexpected desktop stage')
+    shutil.copyfile(HERE / 'interruption_fixture.py', entry.with_name('interruption_fixture.py'))
+    shutil.copyfile(HERE / 'interruption_check.js', dist / 'interruption_check.js')
     shutil.copyfile(HERE / 'workspace_check.js', dist / 'workspace_check.js')
     page.write_text(html.replace('</body>', '<script defer src="/workspace_check.js"></script></body>'), encoding='utf-8')
     observer = """
@@ -56,13 +58,23 @@ def instrument(engine):
     @app.post('/__workspace_check')
     def record_phase():
         phase = request.get_json()['phase']
-        if phase not in ('home', 'editor', 'writing', 'done', 'failed'):
+        if phase not in ('home', 'editor', 'writing', 'done', 'armed', 'recovered', 'failed'):
             return {}, 400
         report = Path(os.environ['FL_REPORT'])
         tmp = report / (phase + '.part')
         tmp.write_text(json.dumps(request.get_json()), encoding='utf-8')
         tmp.replace(report / phase)
         return {'round': int(os.environ['FL_ROUND'])}
+
+    @app.get('/__interruption')
+    def interruption_counts():
+        return state
+
+    state = {}
+    index = int(os.environ['FL_ROUND'])
+    if index in (2, 3):
+        from interruption_fixture import install
+        state = install(app, first=index == 2)
 """
     entry.write_text(source.replace(hook, hook + observer), encoding='utf-8')
 
@@ -99,7 +111,8 @@ def launch(folder, data, report, index):
                FL_REPORT=str(report), FL_ROUND=str(index))
     proc = subprocess.Popen([str(folder / 'FateLoom.exe')], cwd=folder, env=env)
     try:
-        for phase in ['home', 'editor', 'writing', 'done']:
+        phases = {2: ['armed'], 3: ['recovered']}.get(index, ['home', 'editor', 'writing', 'done'])
+        for phase in phases:
             deadline = time.monotonic() + 70
             while not (report / phase).is_file():
                 if (report / 'failed').is_file():
@@ -109,7 +122,18 @@ def launch(folder, data, report, index):
                 time.sleep(.05)
             if not windows(proc.pid):
                 raise RuntimeError('No visible Electron window')
-        print('PASS Electron', index, 'SQLite, settings, draft, version, saved text, TXT and Markdown', flush=True)
+        if index == 2:
+            # Terminate only this isolated app tree. Closing the window would perform orderly shutdown.
+            subprocess.run(['taskkill.exe', '/PID', str(proc.pid), '/T', '/F'], check=True, timeout=20)
+            if proc.wait(timeout=15) == 0:
+                raise RuntimeError('Expected a forced exit')
+            print('PASS Electron forced exit during graph, characters (50%), config and regeneration', flush=True)
+            return
+        if index == 3:
+            print('PASS Electron recovery: no automatic requests, four targeted retries, text, draft and history',
+                  flush=True)
+        else:
+            print('PASS Electron', index, 'SQLite, settings, draft, version, saved text, TXT and Markdown', flush=True)
     finally:
         if proc.poll() is None:
             windows(proc.pid, close=True)
@@ -143,6 +167,11 @@ def main():
     for index in range(2):
         launch(folder, data, target / f'round-{index}', index)
     print('PASS Electron relaunch with persisted edits and clean window exit')
+    data = target / '临时 写作库' / 'FateLoom'
+    data.mkdir(parents=True, exist_ok=False)
+    (data / '.env').touch()
+    for index in (2, 3):
+        launch(folder, data, target / f'round-{index}', index)
 
 
 if __name__ == '__main__':

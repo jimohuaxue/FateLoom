@@ -117,6 +117,7 @@ class TaskManager:
                     task.status = TaskStatus.FAILED
                     task.error = task.error or 'Task was interrupted by backend restart'
                     task.message = 'Task interrupted'
+                    task.progress = 0
                     task.updated_at = datetime.now()
                     task.progress_detail = {}
                     should_persist = True
