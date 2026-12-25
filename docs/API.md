@@ -25,6 +25,11 @@ Backend 默认地址：`http://localhost:5003`
 | Method | Path | 用途 |
 |---|---|---|
 | GET | `/health` | 后端健康检查 |
+| GET | `/api/system/capabilities` | `data.social_simulation` 为布尔值。只检查本地包，不访问模型或数据库，不代表模型已配置。 |
+
+写作版下，`/api/simulation/` 的 `create`、`prepare`、`start` 和实时访谈 POST 返回 `409`，错误码为 `simulation_not_installed`。历史、清理与 `/api/novel/simulate` 不依赖该扩展。
+
+`GET /api/novel/project/list?summary=1&q=纸灯笼` 按字面检索书名、题材、设定、人物名、章节标题、已保存正文和本地时间线；返回匹配的书籍摘要，不返回原文。非摘要接口仍只查书籍元数据。索引不可用时直接读取本地文件。
 
 ## 2. Settings
 

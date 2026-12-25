@@ -316,9 +316,15 @@ class NovelProjectManager:
         """Filter the whole library before paging, using the latest edit time."""
         cls._ensure_projects_dir()
         from .chapter import ChapterManager
-        chapter_stats = ChapterManager.library_stats() if library else {}
-        matches, unreadable = [], 0
         term = query.casefold().strip()
+        chapter_ids = {} if library and term else None
+        chapter_stats = ChapterManager.library_stats(chapter_ids) if library else {}
+        matches, unreadable = [], 0
+        matches_by_text = None
+        if library and term:
+            from ..repositories.library_index import matching_books
+            matches_by_text = matching_books(term, chapter_ids, cls.NOVEL_PROJECTS_DIR,
+                                             ChapterManager.CHAPTERS_DIR)
         for pid in os.listdir(cls.NOVEL_PROJECTS_DIR):
             try:
                 book = cls.get_project(pid)
@@ -332,7 +338,10 @@ class NovelProjectManager:
                 continue
             if book.get('project_type') != 'novel':
                 continue
-            if term and not any(term in str(book.get(k) or '').casefold()
+            if matches_by_text is not None:
+                if pid not in matches_by_text:
+                    continue
+            elif term and not any(term in str(book.get(k) or '').casefold()
                                 for k in ('name', 'genre', 'core_hook', 'hook', 'theme')):
                 continue
             if library:

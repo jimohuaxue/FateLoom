@@ -1,0 +1,3 @@
+-r requirements.txt
+camel-oasis==0.2.5
+camel-ai==0.2.78

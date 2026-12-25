@@ -293,7 +293,7 @@ class ChapterManager:
         return item.get('project_id'), str(item.get('updated_at') or '')
 
     @classmethod
-    def library_stats(cls):
+    def library_stats(cls, chapter_ids=None):
         cls._ensure_chapters_dir()
         stats = {}
         for chapter_id in os.listdir(cls.CHAPTERS_DIR):
@@ -305,6 +305,8 @@ class ChapterManager:
                 continue
             if not isinstance(pid, str):
                 continue
+            if chapter_ids is not None:
+                chapter_ids.setdefault(pid, set()).add(chapter_id)
             count, last = stats.get(pid, (0, ''))
             stats[pid] = count + 1, max(last, timestamp)
         return stats

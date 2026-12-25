@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tomllib
 import urllib.request
 import zipfile
 from stage_web import stage
@@ -27,7 +28,32 @@ def download(url, path, digest):
             raise RuntimeError(f'Checksum mismatch: {path}')
 
 
-def build(dest, iscc):
+def export_runtime_requirements(lock, edition):
+    extra = ['--extra', 'simulation'] if edition == 'full' else []
+    run('uv', 'export', '--directory', ROOT / 'backend', '--frozen', '--no-dev',
+        '--no-emit-project', *extra, '--output-file', lock, '--quiet')
+
+
+def runtime_dll_requirement():
+    # PyMuPDF needs MSVCP140.dll even on a clean writing-only install. Reuse
+    # the same redistributable as the full build, without installing sklearn.
+    with (ROOT / 'backend/uv.lock').open('rb') as stream:
+        packages = tomllib.load(stream)['package']
+    for package in packages:
+        if package['name'] == 'scikit-learn':
+            for wheel in package['wheels']:
+                if wheel['url'].endswith('-cp312-cp312-win_amd64.whl'):
+                    return f"scikit-learn=={package['version']} --hash={wheel['hash']}"
+    raise RuntimeError('No locked Windows CPython 3.12 wheel for MSVCP140.dll')
+
+
+def install_windows_packages(lock, target):
+    run('uv', 'pip', 'install', '--python-platform', 'x86_64-pc-windows-msvc',
+        '--python-version', '3.12', '--no-deps', '--require-hashes',
+        '--link-mode', 'copy', '-r', lock, '--target', target)
+
+
+def build(dest, iscc, edition):
     dest.mkdir(parents=True,exist_ok=False)
     output=dest/'FateLoom'
     runtime=output/'resources/engine/runtime'
@@ -41,15 +67,24 @@ def build(dest, iscc):
     for n in ('python.exe','pythonw.exe','vcruntime140.dll','vcruntime140_1.dll','python3.dll','python312.dll','LICENSE.txt'):
         shutil.copyfile(base/n,runtime/n)
     lock=dest/'desktop-lock.txt'
-    run('uv','export','--directory',ROOT/'backend','--frozen','--no-dev','--no-emit-project','--output-file',lock,'--quiet')
+    export_runtime_requirements(lock, edition)
     target=dest/'packages'
-    run('uv','pip','install','--python-platform','x86_64-pc-windows-msvc','--python-version','3.12','--no-deps','--require-hashes','--link-mode','copy','-r',lock,'--target',target)
+    install_windows_packages(lock, target)
     libs=runtime/'Lib/site-packages'
     for f in target.iterdir():
         if f.name in ('bin','Scripts','.lock'):continue
         if f.is_dir():shutil.copytree(f,libs/f.name,dirs_exist_ok=True,ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
         else:shutil.copyfile(f,libs/f.name)
-    shutil.copyfile(libs/'sklearn/.libs/msvcp140.dll',runtime/'msvcp140.dll')
+    dll_source = libs
+    if edition == 'writing':
+        dll_lock = dest / 'dll-source.txt'
+        dll_lock.write_text(runtime_dll_requirement() + '\n', encoding='utf-8')
+        dll_source = dest / 'dll-source'
+        install_windows_packages(dll_lock, dll_source)
+    shutil.copyfile(dll_source / 'sklearn/.libs/msvcp140.dll', runtime / 'msvcp140.dll')
+    for module in ('oasis', 'camel', 'torch', 'sentence_transformers', 'transformers'):
+        if (libs / module).is_dir() != (edition == 'full'):
+            raise RuntimeError(f'Unexpected {module} installation for {edition} edition')
     binary=dest/'electron.zip'
     download('https://github.com/electron/electron/releases/download/v45.8.2/electron-v45.8.2-win32-x64.zip',binary,'995589212d0daceb6e37e828dcc565765c343aba9bf2b7acbc4f912c8b1be3b3')
     with zipfile.ZipFile(binary) as z:
@@ -67,7 +102,8 @@ def build(dest, iscc):
         if f.name in ('.env','.git','.netrc','hosts.yml') or f.suffix in ('.log','.pyc'):
             raise RuntimeError(f'Unexpected build input: {f}')
     run(sys.executable,ROOT/'scripts/windows/test_window.py',output/'resources/engine')
-    shutil.make_archive(str(dest/'FateLoom-0.1.0-Windows-x64-Portable'),'zip',dest,'FateLoom')
+    label = 'Writing' if edition == 'writing' else 'Full'
+    shutil.make_archive(str(dest / f'FateLoom-0.1.0-{label}-Windows-x64-Portable'), 'zip', dest, 'FateLoom')
     download('https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_4/Files/Languages/Unofficial/ChineseSimplified.isl',dest/'zh-src.isl','7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278')
     for src,dst in [(ROOT/'installer/windows/desktop.iss',dest/'setup.iss'),(dest/'zh-src.isl',dest/'zh.isl')]:
         dst.write_text(src.read_text(encoding='utf-8-sig'),encoding='utf-8-sig')
@@ -80,5 +116,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('dest',type=Path,help='New output directory, preferably with a short path')
     parser.add_argument('--iscc',type=Path,help='Windows: path to ISCC.exe, optional')
+    parser.add_argument('--edition', choices=('writing', 'full'), default='writing',
+                        help='Include the social simulation runtime only in the full edition')
     args=parser.parse_args()
-    build(args.dest.resolve(), args.iscc)
+    build(args.dest.resolve(), args.iscc, args.edition)

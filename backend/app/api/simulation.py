@@ -9,6 +9,7 @@ from flask import request, jsonify, send_file
 
 from . import simulation_bp
 from ..config import Config
+from ..services.capabilities import social_simulation_available
 from ..services.zep_entity_reader import ZepEntityReader
 from ..services.oasis_profile_generator import OasisProfileGenerator
 from ..services.simulation_manager import SimulationManager, SimulationStatus
@@ -18,6 +19,18 @@ from ..utils.locale import t, get_locale, set_locale
 from ..models.project import ProjectManager
 
 logger = get_logger('fateloom.api.simulation')
+
+
+@simulation_bp.before_request
+def require_social_runtime():
+    # Leave graph reads, history, status and cleanup available after a downgrade.
+    if request.method == 'POST' and request.endpoint in {
+        'simulation.create_simulation', 'simulation.prepare_simulation',
+        'simulation.start_simulation', 'simulation.interview_agent',
+        'simulation.interview_agents_batch', 'simulation.interview_all_agents',
+    } and not social_simulation_available():
+        return jsonify(success=False, code='simulation_not_installed',
+                       error=t('api.socialSimulationMissing')), 409
 
 
 # Interview prompt 优化前缀

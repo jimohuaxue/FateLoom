@@ -61,7 +61,7 @@
 | --- | --- |
 | 世界记忆 | 从上传材料构建本地 JSON 知识图谱。 |
 | 角色设计 | 基于图谱生成 persona、角色动机、行为倾向和社会位置。 |
-| 社会模拟 | 基于 CAMEL-OASIS 运行多 Agent 推演。 |
+| 社会模拟 | 安装可选推演组件后，基于 CAMEL-OASIS 运行多 Agent 推演。 |
 | 报告生成 | 产出带图谱支撑的结构化剧情预测报告。 |
 | 长篇创作 | 支持角色卡、叙事配置、章节生成、checkpoint 和 rollback。 |
 | 文风控制 | 从参考书抽象文风特征，不复制原文表达。 |
@@ -135,7 +135,7 @@ FateLoom
 
 ### 环境要求
 
-- Node.js 18+
+- Node.js 20.19+ 或 22.12+
 - Python 3.11 或 3.12
 - uv
 - OpenAI-compatible LLM API key
@@ -145,6 +145,10 @@ FateLoom
 ```bash
 npm run setup:all
 ```
+
+默认是写作版：支持素材导入、知识图谱、角色卡、章节、审稿、剧情分支与导出，不安装 CAMEL、OASIS 或 PyTorch。需要社交平台推演时，另运行 `npm run setup:simulation`，再启动 `npm run dev`。只用 Python 时在 `backend/` 运行 `uv sync --locked --extra simulation`，或使用 `requirements-simulation.txt`。`uv sync --locked` 可切回写作版；切换前请先停止服务。Docker 镜像仍包含推演组件。
+
+小说书库支持搜索人物名、章节标题、已保存正文和时间线。首次输入关键词会建立本地 SQLite 索引，之后按文件变化更新。`uploads/novel_projects/.library-v1.sqlite3` 含可读的作品内容，请勿公开；停机删除该文件即可在下次搜索时重建。原 JSON / Markdown 和暂存稿不会被索引写入覆盖。
 
 ### 配置
 

@@ -16,10 +16,10 @@ npm run build
 
 Write-Host "==> Syncing Python dependencies"
 Push-Location backend
-uv sync --extra packaging
+uv sync --extra packaging --extra simulation
 
 Write-Host "==> Building FateLoom.exe"
-uv run pyinstaller --clean --noconfirm fateloom-desktop.spec
+uv run --no-sync pyinstaller --clean --noconfirm fateloom-desktop.spec
 Pop-Location
 
 if ($Installer) {

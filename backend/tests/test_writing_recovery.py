@@ -382,3 +382,83 @@ def test_busy_chapter_cannot_be_rolled_back_or_confirmed_elsewhere(client):
     assert client.post(base+'/version/'+version['version_id']+'/restore', json={}).status_code == 409
     assert client.post(base+'/confirm-state', json={}).status_code == 409
     assert C.get_chapter(cid)['draft_text'] == '工作中'
+
+
+def test_library_indexes_only_saved_writing_and_refreshes_on_change(client):
+    from app.repositories.timeline_repository import TimelineRepository
+
+    book = P.create_project(name='北岸')
+    pid = book['project_id']
+    P.update_characters(pid, [{'name': '云舒', 'hidden_goal': '不索引私密备注'}])
+    ch = C.create_chapter(pid, 1)
+    ch.update(title='晚潮', draft_text='风吹过纸灯笼。A "quiet" quay. 100%_x', summary='内部摘要')
+    C.save_chapter(ch)
+    timeline = TimelineRepository()
+    timeline.append_chapter_events(pid, ch, [{'event': '列车离站'}])
+    client.put('/api/novel/chapter/' + ch['chapter_id'] + '/draft', json={
+        'title': '暂存标题', 'summary': '', 'draft_text': '未发表内容', 'base_updated_at': ch['updated_at']})
+
+    def titles(term):
+        response = client.get('/api/novel/project/list', query_string={'summary': 1, 'q': term})
+        assert response.status_code == 200
+        assert 'draft_text' not in response.text and 'hidden_goal' not in response.text
+        return [item['name'] for item in response.json['data']]
+
+    for query in ['晚潮', '纸灯笼', '灯', '云舒', '列车离站', '"QUIET"', '%_x']:
+        assert titles(query) == ['北岸'], query
+    for query in ['未发表内容', '不索引私密备注', '内部摘要', '暂存标题', '100___', 'OR *']:
+        assert titles(query) == []
+    cache = Path(P.NOVEL_PROJECTS_DIR) / '.library-v1.sqlite3'
+    assert cache.exists()
+    cache.unlink()
+    assert titles('纸灯笼') == ['北岸'] and cache.exists()
+    ch.update(draft_text='海鸥飞远了')
+    C.save_chapter(ch)
+    assert titles('纸灯笼') == [] and titles('海鸥飞') == ['北岸']
+    C.delete_chapter(ch['chapter_id'])
+    assert titles('海鸥飞') == []
+    P.delete_project(pid)
+    assert titles('云舒') == []
+
+
+def test_library_ignores_events_from_deleted_chapters_even_without_sqlite(client):
+    from app.repositories.timeline_repository import TimelineRepository
+
+    pid = P.create_project(name='南湾')['project_id']
+    chapter = C.create_chapter(pid, 1)
+    TimelineRepository().append_chapter_events(pid, chapter, [{'event': '不再发生的事'}])
+    url = '/api/novel/project/list'
+    query = {'summary': 1, 'q': '不再发生'}
+    assert client.get(url, query_string=query).json['total'] == 1
+    C.delete_chapter(chapter['chapter_id'])
+    assert client.get(url, query_string=query).json['total'] == 0
+    cache = Path(P.NOVEL_PROJECTS_DIR) / '.library-v1.sqlite3'
+    cache.write_bytes(b'damaged cache')
+    assert client.get(url, query_string=query).json['total'] == 0
+    assert client.get(url, query_string={'summary': 1, 'q': '南湾'}).json['total'] == 1
+
+
+def test_library_drops_orphan_chapters_from_cache(client):
+    import sqlite3
+    from contextlib import closing
+
+    pid = P.create_project(name='北岸')['project_id']
+    chapter = C.create_chapter(pid, 1)
+    chapter['draft_text'] = '不可外传的正文'
+    C.save_chapter(chapter)
+    url = '/api/novel/project/list?summary=1&q=不可外传'
+    assert client.get(url).json['total'] == 1
+    P.delete_project(pid)
+    assert client.get(url).json['total'] == 0
+    # Only the cache assertion needs FTS5. Probe separately so a missing
+    # production table on a supported build still fails this test.
+    with closing(sqlite3.connect(':memory:')) as probe:
+        try:
+            probe.execute("CREATE VIRTUAL TABLE sample USING fts5(body, tokenize='trigram')")
+        except sqlite3.OperationalError as exc:
+            if str(exc) in ('no such module: fts5', 'no such tokenizer: trigram'):
+                return
+            raise
+    cache = Path(P.NOVEL_PROJECTS_DIR) / '.library-v1.sqlite3'
+    with closing(sqlite3.connect(cache)) as db:
+        assert db.execute('SELECT count(*) FROM docs WHERE pid=?', (pid,)).fetchone() == (0,)

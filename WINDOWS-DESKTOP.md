@@ -5,7 +5,7 @@
 ## 运行
 
 - 安装或完整解压。运行 `FateLoom.exe`。参考 `desktop/使用说明.txt`。
-- 使用 Electron 45.8.2、CPython 3.12.16 和仓库的 `backend/uv.lock`。CAMEL、OASIS 和 PyTorch CPU 已含，不捆绑模型权重或服务商密钥。需要可用的 OpenAI 兼容服务才能调用模型。数据目录 `%LOCALAPPDATA%\FateLoom`，与安装目录分离。程序会启动本地子进程，使用 127.0.0.1 临时端口，只向本窗口的同源请求开放接口。退出后通过管道 EOF 关闭服务。可选 PostgreSQL 没有默认启用。
+- 使用 Electron 45.8.2、CPython 3.12.16 和仓库的 `backend/uv.lock`。默认写作版不包含 CAMEL、OASIS 和 PyTorch；完整版包含这些依赖，不捆绑模型权重或服务商密钥。需要可用的 OpenAI 兼容服务才能调用模型。数据目录 `%LOCALAPPDATA%\FateLoom`，与安装目录分离。程序会启动本地子进程，使用 127.0.0.1 临时端口，只向本窗口的同源请求开放接口。退出后通过管道 EOF 关闭服务。可选 PostgreSQL 没有默认启用。
 - 试用版实现了 Electron 菜单、启动画面、窗口内配置入口。关闭窗口前请先等待写作或模拟任务完成。不同安装实例共用一份用户数据，升级前请做好备份。
 
 ## 从源码重新构建
@@ -13,8 +13,13 @@
 请从干净目录构建，不要放入 `.env`、本地素材、密钥或用户数据。工具要求：Python 3.12、uv、Node 22+ 和 npm。建议将构建目录放在较短的路径，并保证至少 6 GB 余量。由 `build_desktop.py` 调用 `uv` 解析锁定的 Windows 依赖、编译前端、准备 Python、验证 Electron 下载、写入图标、运行冒烟测试并创建 ZIP。若需要安装包，可使用 Inno Setup 6.7.4 的 `ISCC.exe`。在仓库根目录的 PowerShell 中执行：
 
 ```powershell
-python scripts/windows/build_desktop.py C:\FLBuild --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+# 写作版（默认），不需要社交推演运行时
+python scripts/windows/build_desktop.py C:\FLWrite --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+# 完整版
+python scripts/windows/build_desktop.py C:\FLFull --edition full --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 ```
+
+输出文件名以 `Writing` / `Full` 区分。安装版默认分目录安装，使用同一个作品目录，请勿同时编辑。写作版构建时只从锁定的 Windows scikit-learn wheel 提取 PyMuPDF 需要的 `msvcp140.dll`，不把 scikit-learn 装入写作版。社交推演首次运行仍可能需要下载模型。
 
 仅需免安装目录及 ZIP 时去掉 `--iscc`。输出目录必须此前不存在。Linux 交叉打包时，先在执行构建脚本的 Python 3.12 中安装 Flask、flask-cors、OpenAI、PyMuPDF、charset-normalizer、chardet、python-dotenv、pydantic、psycopg2-binary，然后不带 `--iscc` 构建。需要安装包时在 Windows 上执行 `ISCC.exe /O<输出目录> /DStage=<构建目录>\FateLoom /DTranslation=<构建目录>\zh.isl <构建目录>\setup.iss`。也可隔离使用 Wine 并改为相应盘符。注意桌面版构建不会读取旧的 `backend/fateloom-desktop.spec`。
 

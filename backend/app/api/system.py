@@ -7,6 +7,7 @@ from openai import OpenAI
 
 from . import system_bp
 from ..config import Config
+from ..services.capabilities import social_simulation_available
 from ..services.longform_timeline_store import LongformTimelineStore
 
 
@@ -90,3 +91,9 @@ def get_system_status():
             "llm_api": _llm_status(),
         }
     })
+
+
+@system_bp.get('/capabilities')
+def get_capabilities():
+    """Fast local check, independent of database and model API availability."""
+    return jsonify(success=True, data={'social_simulation': social_simulation_available()})

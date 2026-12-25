@@ -21,8 +21,7 @@ COPY backend/pyproject.toml backend/uv.lock ./backend/
 # 安装依赖（Node + Python）
 RUN npm ci \
   && npm ci --prefix frontend \
-  && cd backend && uv sync --frozen \
-  && . .venv/bin/activate && pip install --no-cache-dir psycopg2-binary
+  && cd backend && uv sync --frozen --no-install-project --extra simulation
 
 # 复制项目源码
 COPY . .

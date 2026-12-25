@@ -445,7 +445,7 @@
                   class="switch-btn"
                   :class="{ active: mode === 'prediction' }"
                   @click="switchMode('prediction')"
-                  :disabled="loading"
+                  :disabled="loading || socialSimulation !== true"
                 >
                   {{ getModeLabel('prediction') }}
                 </button>
@@ -475,6 +475,13 @@
                 </button>
               </div>
               <p class="mode-hint">{{ getModeHint() }}</p>
+              <details v-if="socialSimulation === false" class="simulation-note">
+                <summary>{{ $t('home.simulationOptional') }}</summary>
+                {{ $t('home.simulationHelp') }}
+              </details>
+              <button v-else-if="capabilityError" class="simulation-note" @click="loadCapabilities">
+                {{ $t('home.simulationRetry') }}
+              </button>
             </div>
 
             <template v-if="mode === 'prediction' || mode === 'novel'">
@@ -692,7 +699,7 @@ import HistoryDatabase from '../components/HistoryDatabase.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import ConfirmModal from '../components/ConfirmModal.vue'
 import { getSettings, saveSettings, fetchModels } from '../api/settings'
-import { getSystemStatus } from '../api/system'
+import { getCapabilities, getSystemStatus } from '../api/system'
 import { deleteNovelProject, listNovelProjects } from '../api/novel'
 
 const router = useRouter()
@@ -780,7 +787,22 @@ const loadSystemStatus = async () => {
   }
 }
 
+const socialSimulation = ref(null)
+const capabilityError = ref(false)
+const loadCapabilities = async () => {
+  capabilityError.value = false
+  try {
+    const res = await getCapabilities()
+    const available = res?.data?.social_simulation
+    if (typeof available !== 'boolean') throw new Error('Missing runtime capability')
+    socialSimulation.value = available
+  } catch {
+    capabilityError.value = true
+  }
+}
+
 onMounted(() => {
+  loadCapabilities()
   loadSystemStatus()
 })
 
@@ -851,7 +873,7 @@ const handleSaveSettings = async () => {
   }
 }
 
-const mode = ref('prediction')
+const mode = ref('novel')
 const novelHistoryProjects = ref([])
 const novelHistoryLoading = ref(false)
 const novelHistoryError = ref('')
@@ -896,7 +918,8 @@ const canSubmit = computed(() => {
     return novelFormData.value.name.trim() !== '' && files.value.length > 0
   }
 
-  return formData.value.simulationRequirement.trim() !== '' && files.value.length > 0
+  return mode.value === 'prediction' && socialSimulation.value === true &&
+    formData.value.simulationRequirement.trim() !== '' && files.value.length > 0
 })
 
 const acceptedFileTypes = computed(() => {
@@ -2208,8 +2231,30 @@ const handleSubmit = () => {
   font-family: var(--font-mono);
 }
 
+.simulation-note {
+  background: transparent;
+  border: 0;
+  display: block;
+  color: #53504b;
+  padding: 0;
+  margin: 8px 2px 0;
+  font-size: 0.8rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.simulation-note summary, button.simulation-note {
+  color: #834412;
+  cursor: pointer;
+}
+.simulation-note summary:focus-visible, button.simulation-note:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
 .view-switcher {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   background: #F0EFEB;
   padding: 4px;
   border-radius: 999px;
@@ -2219,13 +2264,19 @@ const handleSubmit = () => {
 .switch-btn {
   border: none;
   background: transparent;
-  padding: 8px 16px;
+  min-height: 40px;
+  padding: 6px;
   font-size: 12px;
   font-weight: 800;
   color: #666;
   border-radius: 999px;
   cursor: pointer;
   transition: all 0.2s;
+}
+
+@media (max-width: 600px) {
+  .view-switcher { grid-template-columns: repeat(2, minmax(0, 1fr)); border-radius: 20px; }
+  .switch-btn { min-height: 44px; }
 }
 
 .switch-btn.active {

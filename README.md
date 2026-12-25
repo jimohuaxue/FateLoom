@@ -61,7 +61,7 @@ FateLoom is built for creators, researchers, and tool builders who want to ask:
 | --- | --- |
 | World Memory | Builds a local JSON-backed knowledge graph from uploaded seed materials. |
 | Agent Design | Generates graph-grounded personas, roles, motivations, and behavior tendencies. |
-| Simulation | Runs CAMEL-OASIS based multi-agent social simulations. |
+| Simulation | Runs CAMEL-OASIS social simulations with the optional simulation extra. |
 | Reporting | Produces graph-backed prediction reports with structured reasoning. |
 | Novel Flow | Supports character cards, narrative config, chapter generation, checkpoint, and rollback. |
 | Style Control | Extracts abstract writing-style features from reference books without copying source text. |
@@ -135,7 +135,7 @@ Core stack:
 
 ### Requirements
 
-- Node.js 18+
+- Node.js 20.19+ or 22.12+
 - Python 3.11 or 3.12
 - uv
 - An OpenAI-compatible LLM API key
@@ -145,6 +145,10 @@ Core stack:
 ```bash
 npm run setup:all
 ```
+
+The default writing edition supports import, graphs, characters, drafting, reviews, plot branches and export without CAMEL, OASIS or PyTorch. To simulate social platforms, also run `npm run setup:simulation` before `npm run dev`. For Python-only installs use `uv sync --locked --extra simulation` in `backend/` or install `requirements-simulation.txt`. Stop the service before switching back with `uv sync --locked`. Docker still includes simulation.
+
+Library searches include character names, chapter titles, saved prose and local timeline events. The first query builds a local SQLite index; later queries refresh changed files. `uploads/novel_projects/.library-v1.sqlite3` contains readable manuscript data. Keep it private. Delete it with the app closed to rebuild on the next search. JSON and Markdown remain authoritative; recovery drafts are not indexed.
 
 ### Configure
 

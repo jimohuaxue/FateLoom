@@ -16,6 +16,7 @@ test('an ambiguous network failure never resubmits generation', async t => {
   })
   const api = await vite.ssrLoadModule('/src/api/novel.js')
   const { default: client } = await vite.ssrLoadModule('/src/api/index.js')
+  const social = await vite.ssrLoadModule('/src/api/simulation.js')
   const sent = []
   const offline = new Error('acknowledgement lost')
   client.defaults.adapter = async config => {
@@ -29,6 +30,8 @@ test('an ambiguous network failure never resubmits generation', async t => {
     () => api.generateNarrativeConfig('p'), () => api.generateChapter({project_id: 'p'}),
     () => api.regenerateChapter('c'), () => api.chatWithChapterAgent({}),
     () => api.simulateBranch({}),
+    () => social.createSimulation({}), () => social.prepareSimulation({}),
+    () => social.startSimulation({}), () => social.interviewAgents({}),
   ]
   await Promise.all(calls.map(call => assert.rejects(call, e => e === offline)))
   assert.equal(new Set(sent).size, calls.length)
