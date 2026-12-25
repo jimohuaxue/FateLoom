@@ -42,3 +42,42 @@ def test_writing_build_uses_a_hash_pinned_windows_runtime_source(monkeypatch):
     requirement = build_desktop.runtime_dll_requirement()
     assert requirement.startswith('scikit-learn==')
     assert len(requirement.split('--hash=sha256:')[1].strip()) == 64
+
+
+def test_desktop_download_recovers_from_503_but_never_accepts_wrong_bytes(tmp_path, monkeypatch):
+    import hashlib
+    import io
+    import time
+    from urllib.error import HTTPError
+    import pytest
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / 'scripts/windows'))
+    import build_desktop
+
+    # Use a local build input as the fixture. No requests leave this test.
+    payload = Path(build_desktop.__file__).read_bytes()
+    digest = hashlib.sha256(payload).hexdigest()
+    calls = []
+
+    def open_input(request, timeout):
+        url = getattr(request, 'full_url', request)
+        calls.append(url)
+        if len(calls) == 1:
+            raise HTTPError(url, 503, 'Backend.max_conn reached', {}, None)
+        return io.BytesIO(payload)
+
+    monkeypatch.setattr(time, 'sleep', lambda _: None)
+    monkeypatch.setattr(build_desktop.urllib.request, 'urlopen', open_input)
+    dest = tmp_path / 'checked.bin'
+    primary = 'https://example.invalid/source'
+    build_desktop.download(primary, dest, digest)
+    assert dest.read_bytes() == payload and calls == [primary, primary]
+    dest.unlink()
+    calls.clear()
+    alternate = 'https://example.invalid/alternate'
+    build_desktop.download(primary, dest, digest, fallback=alternate)
+    assert dest.read_bytes() == payload and calls == [primary, alternate]
+    dest.unlink()
+    with pytest.raises(RuntimeError, match='Checksum mismatch'):
+        build_desktop.download(primary, dest, '0' * 64)
+    assert not dest.exists()

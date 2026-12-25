@@ -19,13 +19,46 @@ def run(*args, cwd=ROOT):
     subprocess.run(list(map(str,args)),cwd=cwd,check=True)
 
 
-def download(url, path, digest):
-    if not path.exists():
-        with urllib.request.urlopen(url,timeout=150) as resp, path.open('xb') as dst:
-            shutil.copyfileobj(resp,dst)
-    with path.open('rb') as f:
-        if hashlib.file_digest(f,'sha256').hexdigest()!=digest:
+def download(url, path, digest, *, fallback=None):
+    """Retry transient network errors only. Publish a file after its hash matches."""
+    from http.client import IncompleteRead
+    from tempfile import NamedTemporaryFile
+    import time
+    from urllib.error import HTTPError, URLError
+
+    def verify(stream):
+        if hashlib.file_digest(stream, 'sha256').hexdigest() != digest:
             raise RuntimeError(f'Checksum mismatch: {path}')
+
+    if path.exists():
+        with path.open('rb') as cached:
+            verify(cached)
+        return
+
+    for attempt in range(4):
+        source = fallback if fallback and attempt % 2 else url
+        request = urllib.request.Request(source, headers={'Accept': 'application/vnd.github.raw+json'}) if source == fallback else url
+        with NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+            partial = Path(tmp.name)
+        try:
+            with urllib.request.urlopen(request, timeout=150) as resp, partial.open('wb') as dst:
+                shutil.copyfileobj(resp, dst)
+                size = resp.headers.get('Content-Length') if hasattr(resp, 'headers') else None
+                if size and dst.tell() != int(size):
+                    raise IncompleteRead(b'')
+            with partial.open('rb') as stream:
+                verify(stream)
+            partial.replace(path)
+            return
+        except (URLError, TimeoutError, ConnectionError, IncompleteRead) as exc:
+            if isinstance(exc, HTTPError) and exc.code not in (408, 429, 500, 502, 503, 504):
+                raise
+            if attempt == 3:
+                raise
+            print(f'Download interrupted for {path.name}, retrying ({attempt + 1}/3)', flush=True)
+            time.sleep(2 ** attempt)
+        finally:
+            partial.unlink(missing_ok=True)
 
 
 def export_runtime_requirements(lock, edition):
@@ -104,7 +137,12 @@ def build(dest, iscc, edition):
     run(sys.executable,ROOT/'scripts/windows/test_window.py',output/'resources/engine')
     label = 'Writing' if edition == 'writing' else 'Full'
     shutil.make_archive(str(dest / f'FateLoom-0.1.0-{label}-Windows-x64-Portable'), 'zip', dest, 'FateLoom')
-    download('https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_4/Files/Languages/Unofficial/ChineseSimplified.isl',dest/'zh-src.isl','7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278')
+    download(
+        'https://raw.githubusercontent.com/jrsoftware/issrc/is-6_7_4/Files/Languages/Unofficial/ChineseSimplified.isl',
+        dest / 'zh-src.isl',
+        '7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278',
+        fallback='https://api.github.com/repos/jrsoftware/issrc/contents/Files/Languages/Unofficial/ChineseSimplified.isl?ref=is-6_7_4',
+    )
     for src,dst in [(ROOT/'installer/windows/desktop.iss',dest/'setup.iss'),(dest/'zh-src.isl',dest/'zh.isl')]:
         dst.write_text(src.read_text(encoding='utf-8-sig'),encoding='utf-8-sig')
     if iscc:
