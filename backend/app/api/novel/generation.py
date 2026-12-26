@@ -402,7 +402,7 @@ def _start_chapter_generation_task(
                 except OSError as error:
                     logger.warning('Manuscript saved but Markdown update failed: %s', error)
 
-            if result.get('author_preference_learning'):
+            if result.get('author_preference_learning') and 'author_preference_learning' not in result.get('incomplete_steps', []):
                 try:
                     project_repo.merge_author_preference_learning(
                         project_id=project_id,
@@ -419,6 +419,7 @@ def _start_chapter_generation_task(
                     "project_id": project_id,
                     "status": "completed",
                     "is_regeneration": is_regeneration,
+                    "incomplete_steps": result.get("incomplete_steps", []),
                 }
             )
 

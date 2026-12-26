@@ -49,6 +49,27 @@
       const round = await signal('editor')
       const editor = $('.draft-editor')
       if (round && !editor.value.endsWith('第' + round + '次校样')) throw Error('Wrong text after reopen')
+      if (round === 0) {
+        const original = editor.value
+        const quote = '南岸的渡船在薄暮里靠岸。'
+        const revised = '南岸，渡船泊在夜色里。'
+        if (!original.startsWith(quote)) throw Error('Wrong fixture')
+        editor.focus()
+        editor.setSelectionRange(0, quote.length)
+        $('.rewrite .pick').click()
+        await wait(() => $('.rewrite button.primary'), 'preview controls')
+        $('.rewrite button.primary').click()
+        await wait(() => $('.rewrite .pair input'), 'rewrite proposal')
+        if (editor.value !== original) throw Error('Preview changed the manuscript')
+        $('.rewrite .pair input').click()
+        await pause(30)
+        $('.rewrite button.primary').click()
+        await wait(() => editor.value === revised + original.slice(quote.length), 'scoped rewrite')
+        const exported = await fetchOK('/api/novel/project/' + book + '/manuscript?format=txt')
+        if ((await exported.text()).includes(revised)) throw Error('Draft exported as saved text')
+        $('.rewrite .bar button:last-of-type').click()
+        await wait(() => editor.value === original, 'undo rewrite')
+      }
       editor.focus()
       const suffix = '\n第' + (round+1) + '次校样'
       for (const c of suffix) {
@@ -67,6 +88,20 @@
         const content = await result.text()
         if (!content.includes(editor.value) || !content.includes('渡口来信')) throw Error('Export mismatch ' + format)
       }
+      const facts = '/api/novel/project/' + book + '/continuity'
+      if (round === 0) {
+        const button = '.continuity .extract > button'
+        await wait(() => $(button) && !$(button).disabled, 'memory controls')
+        $(button).click()
+        const review = '.continuity .extract article button'
+        await wait(() => $(review), 'quoted candidate')
+        if ((await json(facts)).data.entries.length) throw Error('Unexpected automatic adoption')
+        $(review).click()
+        await wait(() => $('.continuity form [type=submit]'), 'review candidate')
+        $('.continuity form [type=submit]').click()
+        await wait(async () => (await json(facts)).data.entries.length === 1, 'approved fact')
+      }
+      if ((await json(facts)).data.entries[0]?.value !== '南岸') throw Error('Missing approved fact')
       await signal('done')
     }
   } catch (error) {

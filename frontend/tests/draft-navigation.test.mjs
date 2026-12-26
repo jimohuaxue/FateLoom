@@ -541,3 +541,107 @@ test('unfinished continuity forms survive cancelled chapter navigation and preve
   await router.push('/book/two')
   assert.equal(router.currentRoute.value.path,'/book/two')
 })
+
+
+const prose = '🌊旧事。\r\n  雨落。\r\n\r\n\t灯亮。\r\n旧事。'
+async function rewriteEditor(t, response) {
+  const writes = []
+  const page = await mountEditor(t, async config => {
+    if (config.method === 'post') {
+      writes.push(JSON.parse(config.data))
+      assert.equal(config.url, '/api/novel/chapter/one/rewrite')
+      if (response) await response()
+      return {data:{success:true,data:{paragraphs:['斜雨细密。','一盏灯亮起。']}}}
+    }
+    if (config.method === 'put') {
+      writes.push(JSON.parse(config.data))
+      return {data:{success:true,data:{saved_at:'stamped'}}}
+    }
+    const data = config.url.endsWith('/draft') ? null : {updated_at:'r1',draft_text:prose}
+    return {data:{success:true,data}}
+  })
+  const shown = prose.replaceAll('\r\n','\n')
+  page.editor.manuscriptInput.value = {value:shown,selectionStart:shown.indexOf('雨落'),selectionEnd:shown.lastIndexOf('。\n')+1}
+  return {...page,writes,tool:page.editor.rewrite}
+}
+
+test('rewrite previews preserve CRLF, emoji, spacing, unticked lines and undo before save', async t => {
+  const {editor, tool, writes} = await rewriteEditor(t)
+  tool.open()
+  assert.equal(writes.length,0)
+  await Promise.all([tool.request(),tool.request()])
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].selection,'雨落。\r\n\r\n\t灯亮。')
+  assert.equal(writes[0].start, Array.from(prose.split('雨落')[0]).length)
+  assert.equal(editor.editableDraftText.value, prose)
+  assert.equal(editor.dirty.value,false)
+  tool.lines[1].use = true
+  tool.apply()
+  assert.equal(editor.editableDraftText.value,prose.replace('灯亮。','一盏灯亮起。'))
+  assert.equal(editor.dirty.value,true)
+  tool.undo()
+  assert.equal(editor.editableDraftText.value, prose)
+  await editor.flushDraft()
+  assert.equal(writes.at(-1).draft_text,prose)
+})
+
+test('IME, typing during a rewrite and chapter switching retire proposals without overwriting', async t => {
+  let release, started
+  const gate=new Promise(r=>{release=r}), calling=new Promise(r=>{started=r})
+  const {tool,editor,router,writes}=await rewriteEditor(t,async()=>{started(); await gate})
+  tool.composing=true
+  tool.open()
+  await tool.request()
+  assert.equal(writes.length,0)
+  tool.composing=false
+  tool.open()
+  const pending=tool.request()
+  await calling
+  editor.editableDraftText.value+='新句'
+  editor.onEdit()
+  release()
+  await pending
+  tool.apply()
+  assert.equal(editor.editableDraftText.value,prose+'新句')
+  assert.equal(tool.lines.length,0)
+  await router.push('/book/two')
+  tool.undo()
+  assert.equal(editor.editableDraftText.value,prose)
+  assert.equal(tool.lines.length,0)
+})
+
+test('rewrite flushes a dirty draft and receives no automatic retries after a network error',async t=>{
+  const {tool,editor,writes}=await rewriteEditor(t,async()=>{throw Error('Network Error')})
+  editor.onEdit()
+  tool.open()
+  await tool.request()
+  assert.equal(writes.length,2)
+  assert.equal(writes[1].draft_saved_at,'stamped')
+  assert.ok(tool.error)
+  assert.equal(editor.editableDraftText.value,prose)
+  assert.equal(tool.lines.length,0)
+})
+
+
+test('an incomplete review is visible above the manuscript and never shown as passed', async t => {
+  const {editor,render} = await mountEditor(t, async config => {
+    const data = config.url.endsWith('/draft') ? null : {updated_at:'saved',draft_text:'潮声',
+      incomplete_steps:['narrative_state_update','timeline_check'],timeline_check:{status:'incomplete',passed:false}}
+    return {data:{success:true, data}}
+  })
+  assert.equal(editor.riskLabel(editor.chapterData.value.timeline_check),'未完成')
+  assert.match(await render(),/正文已保留[^<]*叙事状态[^<]*时间线/)
+  assert.equal(editor.riskLabel({}),'未完成')
+  assert.equal(editor.checkSummary({}),'未取得有效结果，请手动复核。')
+})
+
+
+test('a missed length target shows the actual current character count', async t=>{
+  const {editor,render}=await mountEditor(t,async config=>{
+    const data=config.url.endsWith('/draft')?null:{draft_text:'稿'.repeat(1904),updated_at:'v',length_adjustment:{target_range:[800,1000],applied:true}}
+    return {data:{success:true,data}}
+  })
+  assert.match(await render(),/1904[^<]*800[^<]*1000/)
+  editor.editableDraftText.value='潮'.repeat(850)
+  assert.doesNotMatch(await render(),/800–1000/)
+})

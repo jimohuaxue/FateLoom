@@ -120,6 +120,7 @@ class Config:
     # Stream model output by default. This is especially important for long chapter
     # JSON responses behind providers/CDNs with short non-streaming read timeouts.
     LLM_STREAM_OUTPUT = _env_bool('LLM_STREAM_OUTPUT', True)
+    LLM_DISABLE_THINKING = _env_bool('LLM_DISABLE_THINKING', False)
 
     # 图谱存储已本地化，不再需要 Zep 配置。
     LOCAL_GRAPH_DIR = os.environ.get('LOCAL_GRAPH_DIR')

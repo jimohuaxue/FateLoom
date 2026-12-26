@@ -9,6 +9,12 @@
 
 全书列表是作者视图，可以看到后文。按角色名、主题或内容搜索，或单独筛选本章来源、伏笔、待审核和失效记录。表单内容只保存在当前面板，切换项目或章节前应提交或取消。
 
+## 从本章提取候选
+
+保存正文并处理恢复草稿后，点击“从本章提取候选”。这会将本章已保存的正文发送给配置的审阅模型，可能产生费用。打开面板、刷新、切章和保存都不会自动提取。每次手动提取单独计费，失败时不会自动重试。空白或超过 12,000 个字符的正文不会发送，仍可手动添加记录。
+
+面板最多列出 8 条候选及原句。点击“核对并编辑”，确认角色是否真的知情，调整主题、内容、揭示章或伏笔进度，再点击“核对并保存”。取消编辑会保留候选，“忽略”只从当前列表移除。切章、正文版本变化或再次成功提取会清除上次的列表。候选不写入书库，也不进入生成上下文。用量记录单独保留，操作为 `extract`，阶段为 `review`。
+
 ## 冲突怎样处理
 
 同一角色、同一类型、同一主题组成一条变化记录。系统按揭示章找出当时最近的已确认状态，同章内按确认顺序取最新值。角色名、类型、主题和内容按去掉首尾空白后的文本精确比较，不做别名合并或语义推断。要保留多个并存的关系或知识点，请用不同主题。
@@ -16,7 +22,7 @@
 - 新内容和之前的值不同，或伏笔缺少埋设、重复埋设、结束后再推进时，新记录进入“待审核”。正常的伏笔推进和结束可由作者直接核对保存。
 - 提醒显示新引文，有对照记录时还显示原记录及其来源。接受后才采用新状态，忽略会保留原状态。忽略、撤销和待审核记录都不会进入生成上下文。
 - 比对期间若原记录更新、另一条变化被接受或来源失效，过期的审核请求会返回 409。刷新记录，重新核对来源后再提交。不会静默覆盖另一位编辑的修改。
-- 系统核对的是保存版本和原句是否存在。引文是否足以证明某人知情，由作者判断。系统不调用模型提取事实，不会改写正文、角色卡或项目叙事状态。
+- 系统核对的是保存版本和原句是否存在。引文是否足以证明某人知情，由作者判断。提取不会改写正文、角色卡或项目叙事状态。
 
 ## 来源与上下文
 
@@ -26,11 +32,12 @@
 
 ## 接口与存储
 
-基础路径为 `/api/novel/project/<project_id>/continuity`。成功响应中的 `data` 包含 `version` 和 `entries`。所有写入都必须带上最近读到的 `version`，服务端在书库锁内检查并递增版本。
+基础路径为 `/api/novel/project/<project_id>/continuity`。除提取候选外，成功响应中的 `data` 包含 `version` 和 `entries`。所有写入都必须带上最近读到的 `version`，服务端在书库锁内检查并递增版本。
 
 | 请求 | 用途 |
 | --- | --- |
 | `GET` | 只读查看全书记录及当前有效性 |
+| `POST /suggest` | 仅传 `chapter_id` 和 `source_revision`，返回 `data.suggestions`。模型调用前后都核对来源，版本变化、生成中、存在恢复草稿或回滚未确认时返回 409 |
 | `POST` | 新增记录或续记 |
 | `PUT /<id>` | 重新核对并替换记录 |
 | `DELETE /<id>` | 撤销，JSON 正文只含 `version` |
@@ -38,10 +45,10 @@
 
 新增和编辑传入 `chapter_id`、`source_revision`（章节的 `updated_at`）、`quote`、`character`、`kind`、`topic`、`value` 和 `version`。`reveal_chapter` 可省略或传 `null`。`kind` 可选 `knowledge`、`identity`、`alias`、`location`、`relationship`、`secret`、`event` 或 `foreshadowing`。仅伏笔需要 `stage`，可选 `planted`、`developed`、`resolved` 或 `abandoned`。状态和来源章号由服务端计算。
 
-面板接收 `projectId`、`chapterId` 和 `revision`，点击来源时发出 `jump` 事件，载荷为 `{ chapterId, quote }`。父视图可通过组件引用读取 `editingFact`，在关闭页面、切章或替换正文之前保护未提交的表单，并处理导航和选中原文。
+面板接收 `projectId`、`chapterId`、`revision`、`disabled` 和 `unsaved`。提取完成或失败后发出 `metered` 以刷新用量，点击来源时发出 `jump` 事件，载荷为 `{ chapterId, quote }`。父视图可通过组件引用读取 `editingFact`，在关闭页面、切章或替换正文之前保护未提交的表单，并处理导航和选中原文。
 
 项目记录由 `writing_store` 保存到逻辑路径 `novel_projects/<project_id>/memory/continuity.json`。文件库使用原子写入，SQL 书库使用事务，随书库的标准导出和备份迁移。备份内含引文和角色秘密，应按原稿同等保护。
 
 ## 离线回归
 
-在 `backend` 目录运行 `python -m pytest -q tests/test_continuity.py`，在 `frontend` 目录运行 `node --test tests/continuity.test.mjs`。后端使用临时文件库、SQLite 和四章样书《潮声》。若显式设置 `FATELOOM_TEST_POSTGRES` 指向可丢弃的测试库，还会按用例创建独立 schema 并在结束后移除。测试覆盖化名、倒叙、秘密晚揭示、角色隔离、双侧证据变更、连续审核、回滚、备份恢复和重开。前端测试编译面板、切换中英文并检查跳转事件、版本冲突和迟到响应。无需模型密钥。
+在 `backend` 目录运行 `python -m pytest -q tests/test_continuity.py tests/test_memory_suggestions.py`，在 `frontend` 目录运行 `node --test tests/continuity.test.mjs`。后端使用临时文件库、SQLite 和四章样书《潮声》。若显式设置 `FATELOOM_TEST_POSTGRES` 指向可丢弃的测试库，还会按用例创建独立 schema 并在结束后移除。测试覆盖化名、倒叙、秘密晚揭示、角色隔离、双侧证据变更、连续审核、回滚、备份恢复和重开。前端测试编译面板、切换中英文并检查跳转事件、版本冲突和迟到响应。无需模型密钥。

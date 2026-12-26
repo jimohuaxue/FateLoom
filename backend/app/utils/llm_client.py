@@ -39,7 +39,8 @@ class LLMClient:
         self,
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,
-        model: Optional[str] = None
+        model: Optional[str] = None,
+        *, max_retries: Optional[int] = None,
     ):
         self.api_key = api_key or Config.LLM_API_KEY
         self.base_url = base_url or Config.LLM_BASE_URL
@@ -52,6 +53,7 @@ class LLMClient:
             api_key=self.api_key,
             base_url=self.base_url,
             timeout=Config.LLM_TIMEOUT_SECONDS,
+            **({} if max_retries is None else {"max_retries": max_retries}),
         )
     
     def chat(
@@ -87,7 +89,10 @@ class LLMClient:
         if response_format:
             kwargs["response_format"] = response_format
         
+        truncated = False
         with measure(kwargs, use_stream) as observe, _provider_errors():
+            if Config.LLM_DISABLE_THINKING and str(kwargs['model']).lower().startswith('deepseek-'):
+                kwargs['extra_body'] = {'thinking': {'type': 'disabled'}}
             if use_stream:
                 response_stream = self.client.chat.completions.create(**kwargs, stream=True)
                 chunks: List[str] = []
@@ -96,6 +101,8 @@ class LLMClient:
                     choices = getattr(chunk, "choices", None) or []
                     if not choices:
                         continue
+                    if getattr(choices[0], 'finish_reason', None) == 'length':
+                        truncated = True  # Read the final usage-only chunk before failing.
                     delta = getattr(choices[0], "delta", None)
                     piece = getattr(delta, "content", None) if delta is not None else None
                     if isinstance(piece, list):
@@ -109,7 +116,10 @@ class LLMClient:
             else:
                 response = self.client.chat.completions.create(**kwargs)
                 observe(response)
+                truncated = getattr(response.choices[0], 'finish_reason', None) == 'length'
                 content = response.choices[0].message.content
+        if truncated and response_format:
+            raise ValueError('模型输出达到上限。请提高输出上限或缩短生成内容。')
         # 部分模型（如MiniMax M2.5）会在content中包含<think>思考内容，需要移除
         content = re.sub(r'<think>[\s\S]*?</think>', '', content or '').strip()
         return content

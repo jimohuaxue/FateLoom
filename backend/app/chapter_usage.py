@@ -135,6 +135,11 @@ def measure(kwargs, stream):
     rates = policy['stages'].get(stage_name, {})
     model = rates.get('model') or policy['default_model'] or kwargs['model']
     kwargs['model'] = model
+    if operation in ('extract', 'rewrite') and 'max_tokens' in kwargs:
+        from .config import Config
+        # These short, structured outputs may share a token limit with reasoning.
+        cap = 12000 if model.lower().startswith('deepseek-') else kwargs['max_tokens']
+        kwargs['max_tokens'] = min(Config.LLM_MAX_TOKENS, cap)
     if stream and policy['stream_usage']:
         kwargs['stream_options'] = {'include_usage': True}
     row = dict(id=uuid4().hex, at=datetime.now(timezone.utc).isoformat(), attempt=attempt,
@@ -144,6 +149,9 @@ def measure(kwargs, stream):
     _save(pid, cid, row)
 
     def observe(response):
+        choices = getattr(response, 'choices', None)
+        if choices and getattr(choices[0], 'finish_reason', None) == 'length':
+            row['status'] = 'truncated'
         usage = getattr(response, 'usage', None)
         if usage is None:
             return
@@ -154,7 +162,8 @@ def measure(kwargs, stream):
 
     try:
         yield observe
-        row['status'] = 'returned'
+        if row['status'] == 'unconfirmed':
+            row['status'] = 'returned'
     except Exception:
         row['status'] = 'failed'
         raise

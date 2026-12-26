@@ -668,3 +668,40 @@ verify_restart(app.test_client(), state)
                               str(project / 'backend'), str(project / 'scripts/windows'), action],
                              cwd=profile, env=env, capture_output=True, text=True, timeout=85)
         assert run.returncode == expected, run.stderr[-1300:]
+
+
+def test_rewrite_discard_and_author_save(library,monkeypatch):
+    from app.utils.llm_client import LLMClient
+    db, root, client = library
+    pid = P.create_project('选择段落')['project_id']
+    chapter = C.create_chapter(pid, 1)
+    cid = chapter['chapter_id']
+    original = '江秋回来。\n\n渡口有船。'
+    chapter.update(status='completed',draft_text=original)
+    C.save_chapter(chapter)
+    api = '/api/novel/chapter/'+cid
+    payload = {'project_id':pid,'base_updated_at':chapter['updated_at'],'draft_saved_at':None,
+               'start':0,'selection':original}
+    monkeypatch.setattr(LLMClient, '__init__', lambda *a,**kw:None)
+    def rewrite(*args,**kw):
+        # A second reader must see the saved text throughout the model request.
+        assert C.get_chapter(cid)['draft_text']==original
+        return {'paragraphs':['江秋回到了渡口。','不采纳的候选段落']}
+    monkeypatch.setattr(LLMClient,'chat_json',rewrite)
+    data = client.post(api+'/rewrite',json=payload).json['data']
+    assert C.get_chapter(cid)['updated_at']==chapter['updated_at']
+    assert not C.list_chapter_versions(cid)
+    revised = data['paragraphs'][0]+'\n\n渡口有船。'
+    args = dict(base_updated_at=chapter['updated_at'],draft_text=revised,title='潮声',summary='')
+    stamp = client.put(api+'/draft',json=args).json['data']['saved_at']
+    assert client.post(api+'/rewrite',json=payload).status_code==409
+    export = '/api/novel/project/'+pid+'/manuscript'
+    assert original in client.get(export).text
+    assert client.put(api,json={**args, 'draft_saved_at':stamp}).status_code==200
+    assert client.get(api+'/draft').json['data'] is None
+    assert client.post(api+'/rewrite',json=payload).status_code==409
+    version,=C.list_chapter_versions(cid)
+    assert C.get_chapter_version(cid,version['version_id'])['draft_text']==original
+    for fmt in ('txt','md'):
+        content=client.get(export+'?format='+fmt).text
+        assert revised in content and '不采纳的候选段落' not in content

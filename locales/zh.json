@@ -142,6 +142,13 @@
     "intro": "全书记录仅供作者审阅。角色从揭示章的下一章起才能使用已确认的记忆。",
     "refresh": "刷新记录",
     "add": "从本章添加",
+    "suggest": "从本章提取候选",
+    "suggesting": "正在提取候选…",
+    "suggestCost": "每次点击会把本章已保存的正文发送给审阅模型，可能产生费用。候选只在本页显示，核对并保存后才会加入记录。",
+    "saveFirst": "请先保存正文，再提取或采纳候选。",
+    "tentative": "待核对的候选",
+    "noSuggestions": "没有找到可核对的新候选。",
+    "adopt": "核对并编辑",
     "edit": "编辑并核对",
     "continue": "在本章续记",
     "confirm": "核对并保存",
@@ -183,6 +190,11 @@
     },
     "errors": {
       "invalid": "请检查角色、类型、主题、内容、引文和揭示章。",
+      "extractFailed": "未能提取候选，请检查审阅模型设置。系统未自动重试。",
+      "busy": "本章正在生成或提取候选，请稍后再试。",
+      "draft": "请先处理本章的恢复草稿，再提取候选。",
+      "emptyText": "请先保存非空正文。",
+      "tooLong": "正文超过 12,000 个字符，未发送给模型。请手动添加记录。",
       "missing": "项目、来源章节或记录不存在。",
       "rolledBack": "来源章的叙事状态已回滚，请先重新确认叙事状态。",
       "sourceChanged": "来源版本已变化，请打开最新正文并重新核对引文。",
@@ -860,6 +872,30 @@
     "generateInterviewQuestionsFailed": "生成采访问题失败: {error}",
     "generateInterviewSummaryFailed": "生成采访摘要失败: {error}"
   },
+  "rewrite": {
+    "stateUpdate": "叙事状态更新",
+    "outside": "当前正文 {n} 字，超出目标范围 {min}–{max} 字。可选段改写或自行调整。",
+    "incomplete": "未完成",
+    "steps": "正文已保留，以下步骤未完成，请手动复核。{steps}",
+    "length": "篇幅调整",
+    "noReport": "未取得有效结果，请手动复核。",
+    "range": "请选择 1 至 12 段正文，最多 3500 字。",
+    "failed": "未能生成候选稿。请检查模型设置或网络，原稿已保留。",
+    "shape": "模型返回的段落与选区不匹配，原稿已保留。",
+    "open": "改写选段",
+    "hint": "先选中文字，再选择要改写的段落。",
+    "title": "选段改写",
+    "prompt": "例如，收紧节奏，保留对话和伏笔",
+    "undo": "撤销本次改写",
+    "notice": "只发送选中文字和要求，按写作模型计费。取消预览不会撤回已发请求。",
+    "send": "生成候选稿",
+    "busy": "生成中…",
+    "old": "原文",
+    "new": "采用此段",
+    "identical": "没有变化",
+    "preview": "只替换勾选的段落。保存前可撤销，继续编辑将关闭撤销入口。",
+    "apply": "采纳勾选段落"
+  },
   "usage": {
     "leaveFact": "设定记录还没有提交。要放弃这次修改并离开吗？",
     "title": "本章用量与费用",
@@ -892,8 +928,8 @@
     "failed": "未能读取或保存，请检查模型名称和单价后重试。",
     "jumpFailed": "当前正文找不到这段原文，请先核对来源章节和暂存稿。",
     "stage": {"planning":"规划", "simulation":"角色推演", "writing":"写作与润色", "review":"审校", "chat":"对话", "branch":"剧情分支"},
-    "operation": {"generate":"初次生成", "regenerate":"重生成", "chat":"对话", "branch":"分支"},
-    "status": {"failed":"请求失败", "returned":"已返回", "unconfirmed":"未确认"}
+    "operation": {"rewrite":"选段改写", "extract":"提取记忆", "generate":"初次生成", "regenerate":"重生成", "chat":"对话", "branch":"分支"},
+    "status": {"truncated":"达到输出上限", "failed":"请求失败", "returned":"已返回", "unconfirmed":"未确认"}
   },
   "novel": {
     "recovery": {

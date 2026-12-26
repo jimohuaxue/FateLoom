@@ -122,6 +122,18 @@ def instrument(engine, *, check_script=None):
 
     state = {}
     index = int(os.environ['FL_ROUND'])
+    if index == 0:
+        from app.api.novel import assistance
+        from app.services import memory_suggestions
+        class OfflinePreview:
+            def __init__(self, **options):
+                assert options.get('max_retries') == 0
+            def chat_json(self, messages, **options):
+                if '段数' in messages[-1]['content']:
+                    return {'paragraphs':['南岸，渡船泊在夜色里。']}
+                return {'suggestions':[{'kind':'location', 'character':'渡船', 'topic':'停泊处',
+                                        'value':'南岸', 'quote':'南岸的渡船在薄暮里靠岸。'}]}
+        assistance.LLMClient = memory_suggestions.LLMClient = OfflinePreview
     if index in (2, 3):
         from interruption_fixture import install
         state = install(app, first=index == 2)
@@ -210,7 +222,8 @@ def launch(folder, data, report, index):
         print('PASS Electron recovery: no automatic requests, four targeted retries, text, draft and history',
               flush=True)
     else:
-        print('PASS Electron', index, 'SQLite, settings, draft, version, saved text, TXT and Markdown', flush=True)
+        print('PASS Electron', index, 'SQLite, settings, draft, version, saved text, TXT, Markdown and continuity'
+              + (', rewrite and undo' if index == 0 else '' ), flush=True)
 
 
 def main():

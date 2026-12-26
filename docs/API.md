@@ -1,6 +1,11 @@
 # FateLoom / 织命录 API 概览
 
-## 0.1.1 候选版的写作接口
+## 0.2.0 写作接口
+
+- [选段改写](SELECTION-REWRITE.md)使用 `POST /api/novel/chapter/<chapter_id>/rewrite`。结果只供预览，须由作者采纳后另行保存。
+- [前文摘录](PASSAGE-RECALL.md)通过生成请求的 `chapter_request.recall_chars` 调整。它限制每条提示中额外附加的摘录字符数，设为 `0` 关闭。
+- `POST /api/novel/project/<project_id>/continuity/suggest` 根据已保存的正文返回最多 8 条候选。候选须经作者核对后才能提交到记忆列表。
+- 生成的章节与任务结果会用 `incomplete_steps` 列出未完成的后处理。正文已生成不代表每个审校步骤都成功，显示 `status: incomplete` 时请人工复核。
 
 - `GET /api/settings` 返回各密钥的来源和只读状态。桌面版通过 `POST /api/settings/credentials/copy` 和 `POST /api/settings/credentials/cleanup` 分步[迁移旧密钥](MODEL_KEYS.md)。后者必须单独传入 `confirm: true`。这两步都无需在请求中发送密钥本身。
 - [模型选择与费用](CHAPTER-USAGE.md)支持 `GET`、`PUT /api/novel/project/<project_id>/pricing`，以及 `GET /api/novel/chapter/<chapter_id>/usage`。调用 `/api/novel/simulate` 时传入 `chapter_id` 才能计入章节。指定的章节须属于当前项目。

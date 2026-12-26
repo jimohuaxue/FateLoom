@@ -180,3 +180,93 @@ test('a failed save retains input and never silently rebases another editor’s 
   assert.equal(panel.form.value.value, '作者输入')
   assert.equal(writes, 1)
 })
+
+const suggestion = { chapter_id:'two', source_revision:'r2', character:'江秋', kind:'knowledge',
+  topic:'住处', value:'北岸', quote:'搬去北岸' }
+const clue = { ...suggestion, kind:'foreshadowing', topic:'失针', stage:'planted', value:'钟缺针', quote:'钟上少了一根针' }
+const extracted = (...suggestions) => ({ data: { success:true, data:{suggestions} } })
+
+test('only an explicit click extracts, and reviewing or ignoring a candidate never writes it', async t => {
+  const posts = []
+  const {panel, render, exposed, events, i18n} = await mountPanel(t, async config => {
+    if (config.method === 'get') return response(2)
+    posts.push([config.url, JSON.parse(config.data)])
+    return config.url.endsWith('/suggest') ? extracted(suggestion, clue) : response(3)
+  })
+  await panel.load()
+  assert.equal(posts.length, 0)
+  assert.match(await render(), /费用/)
+  await Promise.all([panel.suggest(), panel.suggest()])
+  assert.deepEqual(posts, [['/api/novel/project/book/continuity/suggest', {chapter_id:'two', source_revision:'r2'}]])
+  assert.deepEqual(events, [['metered']])
+  const html = await render()
+  assert.match(html, /搬去北岸/)
+  assert.match(html, /钟上少了一根针/)
+  assert.match(html, /候选/)
+  i18n.global.locale.value = 'en'
+  assert.match(await render(), /charge|cost/i)
+  panel.dismiss(panel.suggestions.value[0])
+  assert.doesNotMatch(await render(), /搬去北岸/)
+  panel.adopt(panel.suggestions.value[0])
+  assert.equal(exposed.editingFact.value, true)
+  assert.equal(panel.form.value.stage, 'planted')
+  panel.cancel()
+  assert.equal(panel.suggestions.value.length, 1)
+  panel.adopt(panel.suggestions.value[0])
+  assert.equal(posts.length, 1)
+  panel.form.value.value = '作者核对过的线索'
+  await Promise.all([panel.submit(), panel.submit()])
+  assert.deepEqual(posts.slice(1), [['/api/novel/project/book/continuity',
+    {...clue, version:2, value:'作者核对过的线索', reveal_chapter:null}]])
+  assert.equal(panel.suggestions.value.length, 0)
+  assert.equal(exposed.editingFact.value, false)
+})
+
+test('late extraction, locked and dirty sources and invalid candidates cannot populate a form', async t => {
+  let release, calls = 0
+  const delayed = new Promise(resolve => { release = resolve })
+  const {panel, props} = await mountPanel(t, async config => {
+    if (config.method === 'get') return response(3)
+    if (++calls === 1) return delayed
+    return extracted(null, {...clue, version:99}, {...clue, chapter_id:'foreign'},
+      {...clue, quote:' '}, {...clue, kind:'invalid'}, {...clue, stage:'wrong'}, suggestion)
+  })
+  props.unsaved = true
+  await panel.suggest()
+  props.unsaved = false
+  props.disabled = true
+  await panel.suggest()
+  props.disabled = false
+  assert.equal(calls, 0)
+  const old = panel.suggest()
+  await tick()
+  props.revision = 'new'
+  await tick()
+  release(extracted(clue))
+  await old
+  assert.deepEqual(panel.suggestions.value, [])
+  props.revision = 'r2'
+  await tick()
+  await panel.suggest()
+  assert.deepEqual(panel.suggestions.value, [suggestion])
+  panel.adopt(panel.suggestions.value[0])
+  props.unsaved = true
+  await panel.submit()
+  assert.equal(calls, 2)
+})
+
+test('an ambiguous extraction failure never retries and does not break manual edits', async t => {
+  t.mock.method(console, 'error', () => {})
+  let calls = 0
+  const {panel, events} = await mountPanel(t, async config => {
+    if (config.method === 'get') return response(1)
+    calls++
+    throw new Error('timeout')
+  })
+  await Promise.all([panel.suggest(), panel.suggest()])
+  assert.equal(calls, 1)
+  assert.deepEqual(events, [['metered']])
+  assert.ok(panel.error.value)
+  panel.begin()
+  assert.equal(panel.form.value.version, 1)
+})

@@ -1,6 +1,6 @@
 [project]
 name = "fateloom-backend"
-version = "0.1.0"
+version = "0.2.0"
 description = "FateLoom / 织命录 - 多智能体小说创作与剧情推演引擎"
 requires-python = ">=3.11"
 license = "AGPL-3.0-only"

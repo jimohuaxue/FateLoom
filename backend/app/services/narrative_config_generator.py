@@ -277,10 +277,10 @@ class NarrativeConfigGenerator:
 ## 叙事配置
 {json.dumps(narrative_config, ensure_ascii=False, indent=2)}
 
-请为每个角色生成章节配置（必须用JSON格式输出列表）：
+请为每个角色生成章节配置（必须用 JSON 对象的 characters 数组输出）：
 
 ```json
-[{{
+{{"characters": [{{
     "character_name": "角色名",
     "chapter_goal": "本章目标",
     "emotional_arc": "情绪变化曲线",
@@ -289,7 +289,7 @@ class NarrativeConfigGenerator:
     "secret_to_reveal": "本章是否揭示秘密",
     "relationship_change": "本章关系变化",
     "appearance_priority": "主要/次要/背景"
-}}]
+}}]}}
 ```"""
 
         response = self.llm.chat_json([
@@ -303,4 +303,6 @@ class NarrativeConfigGenerator:
             except json.JSONDecodeError:
                 response = []
 
-        return response if isinstance(response, list) else []
+        if isinstance(response, dict):
+            response = response.get('characters', [])
+        return [entry for entry in response if isinstance(entry, dict)] if isinstance(response, list) else []

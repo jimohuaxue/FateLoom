@@ -82,6 +82,13 @@
                 <label>{{ $t('novel.step3.targetWords') }}</label>
                 <input v-model.number="targetWordCount" type="number" min="500" max="10000" step="500" class="param-input" />
               </div>
+              <div class="param-group">
+                <label for="passage-recall">{{ recallLabels.label }}</label>
+                <select id="passage-recall" v-model.number="recallChars" class="param-input">
+                  <option :value="0">{{ recallLabels.off }}</option>
+                  <option v-for="size in [450, 900, 1800, 2400]" :key="size" :value="size">{{ size }}</option>
+                </select>
+              </div>
             </div>
 
             <div class="chapter-request-section">
@@ -210,7 +217,19 @@ import { getTaskStatus } from '../api/graph'
 
 const route = useRoute()
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
+
+const recallChars = ref(900)
+const recallTranslations = {
+  zh: { label: '前文摘录上限（字符/次）', off: '关闭' },
+  en: { label: 'Earlier excerpts (characters per prompt)', off: 'Off' },
+  es: { label: 'Fragmentos anteriores (caracteres por solicitud)', off: 'Desactivar' },
+  fr: { label: 'Extraits précédents (caractères par requête)', off: 'Désactivé' },
+  pt: { label: 'Trechos anteriores (caracteres por solicitação)', off: 'Desativar' },
+  ru: { label: 'Прошлые главы (символов на запрос)', off: 'Выкл.' },
+  de: { label: 'Frühere Auszüge (Zeichen pro Anfrage)', off: 'Aus' },
+}
+const recallLabels = computed(() => recallTranslations[locale.value] || recallTranslations.en)
 
 const currentProjectId = ref(route.params.projectId)
 const projectData = ref(null)
@@ -414,6 +433,7 @@ const startChapterGeneration = async () => {
       chapter_number: chapterNumber.value,
       chapter_request: {
         chapter_number: chapterNumber.value,
+        recall_chars: recallChars.value,
         chapter_goal: chapterGoals,
         required_events: requiredEventsText.value ? requiredEventsText.value.split('\n').filter(Boolean) : [],
         appearing_characters: appearingCharactersText.value ? appearingCharactersText.value.split(',').map(v => v.trim()).filter(Boolean) : [],

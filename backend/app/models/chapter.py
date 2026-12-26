@@ -498,6 +498,8 @@ class ChapterManager:
             return f"## {title}\n\n- 无"
         if not isinstance(check, dict):
             return f"## {title}\n\n{check}"
+        if check.get('status') == 'incomplete':
+            return f"## {title}\n\n- 未完成，请手动复核。"
 
         lines = [f"## {title}", ""]
         for key in (

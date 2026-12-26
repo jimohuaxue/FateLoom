@@ -6,6 +6,29 @@
       <button type="button" class="primary" :disabled="locked || !revision" @click="begin()">{{ tr('add') }}</button>
     </header>
     <p>{{ tr('intro') }}</p>
+    <div class="extract">
+      <button type="button" :disabled="cannotSuggest" @click="suggest">
+        {{ tr(extracting ? 'suggesting' : 'suggest') }}
+      </button>
+      <p>{{ tr('suggestCost') }}</p>
+      <p v-if="unsaved || !revision" class="warning">{{ tr('saveFirst') }}</p>
+      <p v-if="noSuggestions" role="status">{{ tr('noSuggestions') }}</p>
+      <template v-if="suggestions.length">
+        <strong>{{ tr('tentative') }}</strong>
+        <div class="records">
+          <article v-for="(item, index) in suggestions" :key="index">
+            <strong>{{ item.character }} · {{ tr(`kinds.${item.kind}`) }} · {{ item.topic }}</strong>
+            <span v-if="item.stage"> · {{ tr(`stages.${item.stage}`) }}</span>
+            <div class="detail">{{ item.value }}</div>
+            <blockquote>{{ item.quote }}</blockquote>
+            <div class="row">
+              <button type="button" :disabled="cannotSuggest" @click="adopt(item)">{{ tr('adopt') }}</button>
+              <button type="button" :disabled="locked" @click="dismiss(item)">{{ tr('ignore') }}</button>
+            </div>
+          </article>
+        </div>
+      </template>
+    </div>
     <p v-if="error" class="warning" role="alert">{{ error }}</p>
     <form v-if="form" @submit.prevent="submit">
       <fieldset :disabled="busy || disabled">
@@ -34,7 +57,7 @@
           <button v-if="canRecheck" type="button" @click="recheck">{{ tr('recheck') }}</button>
         </div>
         <div class="row">
-          <button class="primary" type="submit" :disabled="outdated || !revision">{{ tr('confirm') }}</button>
+          <button class="primary" type="submit" :disabled="outdated || !revision || (adopting && unsaved)">{{ tr('confirm') }}</button>
           <button type="button" @click="cancel">{{ t('common.cancel') }}</button>
         </div>
       </fieldset>
@@ -98,12 +121,12 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import service from '../api/index.js'
 
-const props = defineProps({ projectId: String, chapterId: String, revision: String, disabled: Boolean })
-const emit = defineEmits(['jump'])
+const props = defineProps({ projectId: String, chapterId: String, revision: String, disabled: Boolean, unsaved: Boolean })
+const emit = defineEmits(['jump', 'metered'])
 const { t } = useI18n()
 const tr = (key, params) => t(`continuity.${key}`, params || {})
 const kinds = ['knowledge', 'identity', 'alias', 'location', 'relationship', 'secret', 'event', 'foreshadowing']
@@ -114,13 +137,18 @@ const version = ref(null)
 const busy = ref(false)
 const error = ref('')
 const form = ref(null)
+const suggestions = ref([])
+const noSuggestions = ref(false)
+const extracting = ref(false)
+const adopting = ref(null)
 // NovelReviewView checks this before navigation, closing or replacing the manuscript.
-defineExpose({ editingFact: computed(() => Boolean(form.value)) })
+defineExpose({ editingFact: computed(() => Boolean(form.value || extracting.value || suggestions.value.length)) })
 const editing = ref(null)
 const revoking = ref('')
 const filter = ref('all')
 const search = ref('')
 const locked = computed(() => props.disabled || busy.value || !!form.value || version.value === null)
+const cannotSuggest = computed(() => locked.value || props.unsaved || !props.revision)
 const byId = computed(() => Object.fromEntries(entries.value.map(entry => [entry.id, entry])))
 const visible = computed(() => {
   const query = search.value.trim().toLowerCase()
@@ -140,6 +168,8 @@ async function request(method, suffix = '', data) {
   if (!props.projectId || !props.chapterId) return
   if (method !== 'get' && (props.disabled || busy.value || version.value === null)) return
   const ticket = ++sequence
+  const isExtraction = suffix === '/suggest'
+  extracting.value = isExtraction
   busy.value = true
   error.value = ''
   revoking.value = ''
@@ -147,10 +177,18 @@ async function request(method, suffix = '', data) {
     const url = `/api/novel/project/${encodeURIComponent(props.projectId)}/continuity${suffix}`
     const response = await service.request({method, url, data})
     if (ticket !== sequence) return
+    if (isExtraction) {
+      if (props.disabled || props.unsaved) return
+      if (!Array.isArray(response.data?.suggestions)) throw new Error('Invalid suggestions')
+      suggestions.value = response.data.suggestions.slice(0, 8).filter(validSuggestion)
+      noSuggestions.value = suggestions.value.length === 0
+      return
+    }
     entries.value = response.data.entries
     version.value = response.data.version
     if (method !== 'get') {
       if (form.value) {
+        if (adopting.value) suggestions.value = suggestions.value.filter(item => item !== adopting.value)
         search.value = ''
         filter.value = 'all'
       }
@@ -158,15 +196,22 @@ async function request(method, suffix = '', data) {
     }
   } catch (err) {
     if (ticket !== sequence) return
-    error.value = err.data?.error || tr('errors.failed')
-    if (method === 'get' || !err.status || err.status >= 500) version.value = null
+    error.value = err.data?.error || tr(isExtraction ? 'errors.extractFailed' : 'errors.failed')
+    if (!isExtraction && (method === 'get' || !err.status || err.status >= 500)) version.value = null
   } finally {
-    if (ticket === sequence) busy.value = false
+    if (ticket === sequence) {
+      busy.value = false
+      extracting.value = false
+      if (isExtraction) emit('metered')
+    }
   }
 }
 const load = () => request('get')
 onMounted(load)
+onBeforeUnmount(() => { sequence++ })
 watch(() => [props.projectId, props.chapterId, props.revision], ([project, chapter], [oldProject, oldChapter]) => {
+  suggestions.value = []
+  noSuggestions.value = false
   if (project !== oldProject || chapter !== oldChapter) {
     sequence++
     busy.value = false
@@ -178,6 +223,28 @@ watch(() => [props.projectId, props.chapterId, props.revision], ([project, chapt
   }
   load()
 })
+
+function validSuggestion(item) {
+  const fields = { character:80, topic:120, value:300, quote:500 }
+  const allowed = ['chapter_id', 'source_revision', 'kind', 'stage', ...Object.keys(fields)]
+  return item?.chapter_id === props.chapterId && item.source_revision === props.revision &&
+    Object.keys(item).every(key => allowed.includes(key)) && kinds.includes(item.kind) &&
+    (item.kind === 'foreshadowing' ? stages.includes(item.stage) : item.stage === undefined) &&
+    Object.entries(fields).every(([key, max]) => typeof item[key] === 'string' && item[key].trim() && item[key].length <= max)
+}
+function suggest() {
+  if (cannotSuggest.value) return
+  return request('post', '/suggest', {chapter_id: props.chapterId, source_revision: props.revision})
+}
+function dismiss(item) {
+  if (!locked.value) suggestions.value = suggestions.value.filter(candidate => candidate !== item)
+}
+function adopt(item) {
+  if (cannotSuggest.value || !suggestions.value.includes(item) || !validSuggestion(item)) return
+  begin()
+  adopting.value = item
+  Object.assign(form.value, item)
+}
 
 function begin(entry, advance = false) {
   if (locked.value || !props.revision) return
@@ -194,6 +261,7 @@ function begin(entry, advance = false) {
 }
 function cancel() {
   form.value = null
+  adopting.value = null
   editing.value = null
   error.value = ''
 }
@@ -203,7 +271,7 @@ function recheck() {
   form.value.source_revision = props.revision
 }
 function submit() {
-  if (!form.value || outdated.value || !props.revision) return
+  if (!form.value || outdated.value || !props.revision || (adopting.value && props.unsaved)) return
   const data = { ...form.value }
   if (data.kind !== 'foreshadowing') delete data.stage
   if (data.reveal_chapter === '') data.reveal_chapter = null
@@ -240,6 +308,8 @@ label { display: grid; gap: 5px; margin-bottom: 10px; }
 label > * { font-weight: 400; }
 textarea { resize: vertical; width: 100%; }
 .filters input { flex: 1 1 200px; }
+.extract { margin: 12px 0; padding: 12px; border-radius: 7px; background: #f4f7fb; }
+.extract article { background: white; }
 .records { max-height: 480px; overflow: auto; }
 .badge { margin-left: auto; padding: 2px 8px; border-radius: 4px; background: #edf1f6; font-size: 12px; }
 .pending, .stale { border-left: 3px solid #c66a20; }

@@ -97,11 +97,15 @@
             <!-- Draft Text Section -->
             <div class="review-section">
               <h2 class="section-heading">{{ $t('novel.step4.draftText') }}</h2>
+              <p v-if="unfinished.length" role="alert" class="diff-error">{{ t('rewrite.steps',{steps:unfinished.join(' · ')}) }}</p>
+              <p v-if="lengthNotice" class="writeback-desc" role="status">{{ lengthNotice }}</p>
               <div class="draft-strip" aria-live="polite">
                 <span>{{ t('novel.recovery.wordCount', { n: Array.from(editableDraftText).length }) }}</span>
                 <span class="draft-status" :class="{ warning: draftError }">{{ draftError || draftStatus }}</span>
               </div>
-              <textarea ref="manuscriptInput" v-model="editableDraftText" :disabled="editorLocked" @input="onEdit" class="draft-editor"></textarea>
+              <textarea ref="manuscriptInput" v-model="editableDraftText" :disabled="editorLocked" @input="onEdit" class="draft-editor"
+                        @compositionstart="rewrite.composing = true" @compositionend="rewrite.composing = false"></textarea>
+              <SelectionRewrite :tool="rewrite" :locked="editorLocked" />
               <p v-if="sourceWarning" role="status" class="diff-error">{{ sourceWarning }}</p>
               <div class="review-actions inline-actions">
                 <button class="btn-secondary save-manuscript" @click="saveChapterEdits" :disabled="editorLocked || !dirty">{{ savingChapter ? '...' : t('novel.recovery.save') }}</button>
@@ -129,9 +133,9 @@
 
             <div class="review-divider"></div>
 
-            <ChapterUsage :project-id="currentProjectId" :chapter-id="currentChapterId" :revision="chapterData.updated_at" />
+            <ChapterUsage :project-id="currentProjectId" :chapter-id="currentChapterId" :revision="`${chapterData.updated_at}-${meterRevision}`" />
             <ContinuityPanel ref="continuityPanel" :project-id="currentProjectId" :chapter-id="currentChapterId"
-                             :revision="chapterData.updated_at" :disabled="editorLocked" @jump="jumpToSource" />
+                             :revision="chapterData.updated_at" :disabled="editorLocked" :unsaved="dirty" @metered="meterRevision++" @jump="jumpToSource" />
             <!-- Chapter Draft Version History -->
             <div class="review-section version-section">
               <div class="history-header">
@@ -420,6 +424,8 @@ import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import ConfirmModal from '../components/ConfirmModal.vue'
 import ChapterUsage from '../components/ChapterUsage.vue'
 import ContinuityPanel from '../components/ContinuityPanel.vue'
+import SelectionRewrite from '../components/SelectionRewrite.vue'
+import { useSelectionRewrite } from '../composables/useSelectionRewrite'
 import {
   getNovelProject,
   getChapter,
@@ -609,6 +615,8 @@ const toggleMaximize = (target) => {
 
 let loadEpoch = 0
 const loadData = async () => {
+  rewrite.invalidate()
+  rewrite.composing = false
   const epoch = ++loadEpoch
   sourceWarning.value = ''
   confirmDialog.value.open = false
@@ -727,13 +735,29 @@ const formatJson = (obj) => {
   }
 }
 
+const lengthNotice = computed(() => {
+  const range = chapterData.value?.length_adjustment?.target_range
+  if (!Array.isArray(range) || range.length !== 2 || !range.every(Number.isFinite)) return ''
+  const n = Array.from(editableDraftText.value).length
+  const [min, max] = range
+  return n < min || n > max ? t('rewrite.outside', {n, min, max}) : ''
+})
+const unfinished = computed(() => (chapterData.value?.incomplete_steps || []).map(key => {
+  if (key === 'narrative_state_update') return t('rewrite.stateUpdate')
+  if (key === 'length_adjustment') return t('rewrite.length')
+  return checkCards.value.find(card => card.key === key)?.title || key
+}))
+const missingReport = data => data?.status === 'incomplete' ||
+  (data && typeof data === 'object' && !Object.keys(data).length)
 const riskLabel = (data) => {
+  if (missingReport(data)) return t('rewrite.incomplete')
   if (!data || typeof data !== 'object') return '-'
   if (data.passed === true && !data.risk_level) return t('novel.step4.passed')
   return data.risk_level || (data.passed === false ? t('novel.step4.needReview') : t('novel.step4.passed'))
 }
 
 const riskClass = (data) => {
+  if (missingReport(data)) return 'risk-medium'
   const risk = String(riskLabel(data)).toLowerCase()
   if (risk.includes('高') || risk.includes('high') || data?.passed === false) return 'risk-high'
   if (risk.includes('中') || risk.includes('medium')) return 'risk-medium'
@@ -741,6 +765,7 @@ const riskClass = (data) => {
 }
 
 const checkSummary = (data) => {
+  if (missingReport(data)) return t('rewrite.noReport')
   if (!data) return ''
   if (typeof data === 'string') return data
   return data.overall_assessment || data.summary || data.reader_impact || data.assessment || (
@@ -1175,7 +1200,16 @@ let pendingSave = null
 const readEdits = () => ({title: editableTitle.value, summary: editableSummary.value,
   draft_text: editableDraftText.value, base_updated_at: chapterData.value.updated_at})
 
+const meterRevision = ref(0)
+const rewrite = useSelectionRewrite({
+  input: manuscriptInput, text: editableDraftText, locked: editorLocked,
+  snapshot: () => ({cid:currentChapterId.value, pid:currentProjectId.value, revision:chapterData.value?.updated_at}),
+  prepare: async () => await flushDraft() ? {savedAt} : null,
+  change: text => { editableDraftText.value = text; onEdit() },
+  metered: () => { meterRevision.value++ },
+})
 function onEdit() {
+  rewrite.invalidate()
   editRevision++
   dirty.value = true
   draftStatus.value = t('novel.recovery.waiting')
@@ -1243,6 +1277,7 @@ async function saveChapterEdits() {
     if (pendingSave) await pendingSave
     const res = await updateChapter(currentChapterId.value, {...readEdits(), draft_saved_at: savedAt})
     versionPreview.value = null
+    rewrite.invalidate()
     chapterData.value = res.data
     dirty.value = false
     savedAt = null
@@ -1261,6 +1296,7 @@ function guardClose(event) {
   }
 }
 function shortcut(event) {
+  if (event.isComposing || rewrite.composing) return
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
     event.preventDefault()
     saveChapterEdits()
@@ -1332,6 +1368,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  rewrite.invalidate()
   ++loadEpoch
   versionPreview.value = null
   clearTimeout(draftTimer)

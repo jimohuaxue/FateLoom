@@ -142,6 +142,13 @@
     "intro": "This book-wide log is for the author. Characters can use confirmed facts starting in the chapter after each reveal.",
     "refresh": "Refresh records",
     "add": "Add from this chapter",
+    "suggest": "Extract suggestions from this chapter",
+    "suggesting": "Extracting suggestions…",
+    "suggestCost": "Each click sends the saved chapter text to the review model and may incur a charge. Suggestions stay on this page until you review and save them.",
+    "saveFirst": "Save your manuscript before extracting or adopting suggestions.",
+    "tentative": "Suggestions to verify",
+    "noSuggestions": "No new suggestions to verify.",
+    "adopt": "Review and edit",
     "edit": "Edit and verify",
     "continue": "Continue in this chapter",
     "confirm": "Verify and save",
@@ -183,6 +190,11 @@
     },
     "errors": {
       "invalid": "Check the character, type, topic, details, quote and reveal chapter.",
+      "extractFailed": "Could not extract suggestions. Check the review model settings. No automatic retry was made.",
+      "busy": "Generation or extraction is in progress for this chapter. Try again later.",
+      "draft": "Resolve this chapter’s recovery draft before extracting suggestions.",
+      "emptyText": "Save some manuscript text first.",
+      "tooLong": "The chapter exceeds 12,000 characters. No text was sent. Add records manually.",
       "missing": "The book, source chapter or record is missing.",
       "rolledBack": "The source chapter was rolled back. Confirm its narrative state again first.",
       "sourceChanged": "The source changed. Open the latest manuscript and verify the quote again.",
@@ -860,6 +872,30 @@
     "generateInterviewQuestionsFailed": "Failed to generate interview questions: {error}",
     "generateInterviewSummaryFailed": "Failed to generate interview summary: {error}"
   },
+  "rewrite": {
+    "stateUpdate": "Narrative state update",
+    "outside": "Current length is {n} characters, outside the target range of {min}–{max}. Edit the text or rewrite selected passages.",
+    "incomplete": "Incomplete",
+    "steps": "Your text is saved. Review the unfinished steps manually. {steps}",
+    "length": "Length adjustment",
+    "noReport": "No valid report was returned. Please review manually.",
+    "range": "Select 1 to 12 paragraphs, up to 3,500 characters.",
+    "failed": "Check the model or connection. Your text has been kept.",
+    "shape": "The proposed paragraphs did not match the selection. Your text has been kept.",
+    "open": "Rewrite selection",
+    "hint": "Select text in the manuscript first.",
+    "title": "Rewrite selected text",
+    "prompt": "For example, tighten the pace and keep the dialogue.",
+    "undo": "Undo rewrite",
+    "notice": "Only the selection and instructions go to the writing model. Calls may cost money even if you close the preview.",
+    "send": "Generate preview",
+    "busy": "Generating…",
+    "old": "Original",
+    "new": "Use this paragraph",
+    "identical": "Unchanged",
+    "preview": "Only checked passages change. Undo before saving or editing again.",
+    "apply": "Apply selected"
+  },
   "usage": {
     "leaveFact": "Discard this unfinished continuity entry and leave?",
     "title": "Chapter usage and cost",
@@ -892,8 +928,8 @@
     "failed": "Could not load or save. Check the model names and rates, then try again.",
     "jumpFailed": "Quote not found in this text. Check the source chapter and any pending drafts.",
     "stage": {"planning":"Planning", "simulation":"Role play", "writing":"Writing and polish", "review":"Review", "chat":"Chat", "branch":"Plot branches"},
-    "operation": {"generate":"Generation", "regenerate":"Regeneration", "chat":"Chat", "branch":"Branch"},
-    "status": {"failed":"Request failed", "returned":"Returned", "unconfirmed":"Unconfirmed"}
+    "operation": {"rewrite":"Selection rewrite", "extract":"Extract memories", "generate":"Generation", "regenerate":"Regeneration", "chat":"Chat", "branch":"Branch"},
+    "status": {"truncated":"Output limit reached", "failed":"Request failed", "returned":"Returned", "unconfirmed":"Unconfirmed"}
   },
   "novel": {
     "recovery": {

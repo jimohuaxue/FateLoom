@@ -40,6 +40,10 @@ def test_instrument_only_a_disposable_copy(workspace, tmp_path):
     assert (engine / 'backend/interruption_fixture.py').is_file()
     assert (engine / 'frontend/dist/interruption_check.js').is_file()
     assert 'interruption_fixture' not in orig.read_text()
+    assert 'OfflinePreview' in entry.read_text(encoding='utf-8')
+    assert 'OfflinePreview' not in orig.read_text()
+    check = (engine / 'frontend/dist/workspace_check.js').read_text(encoding='utf-8')
+    assert 'setSelectionRange' in check and '/continuity' in check
     compile(entry.read_text(encoding='utf-8'), str(entry), 'exec')
     assert 'window_only' in entry.read_text(encoding='utf-8')
     with pytest.raises(ValueError):

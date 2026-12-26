@@ -14,6 +14,7 @@
 import os
 import json
 import traceback
+from bisect import insort
 from typing import Dict, Any, List, Optional, Callable
 from datetime import datetime
 
@@ -26,6 +27,7 @@ from ..models.chapter import ChapterManager, ChapterStatus
 from ..models.novel_project import NovelProjectManager, NarrativeState
 from ..services.zep_tools import ZepToolsService
 from . import continuity
+from .passage_recall import PassageRecall, parse_chapter_number
 
 logger = get_logger('fateloom.chapter_agent')
 
@@ -49,6 +51,44 @@ CHIEF_EDITOR_SYSTEM_PROMPT = """你是这部小说的总编和叙事主笔。
 - 人物状态变化表
 - 伏笔变化表
 - 下一章钩子"""
+
+
+def _review_object(response):
+    if isinstance(response, str):
+        response = json.loads(response)
+    if not isinstance(response, dict):
+        raise ValueError('Unexpected review format')
+    return response
+
+
+def _valid_state_update(update):
+    """Check the structures used by the editor and by the state merge operation."""
+    if update is None:
+        return True
+    if not isinstance(update, dict):
+        return False
+    for field, key in [('character_states', 'name'), ('foreshadowing', 'id')]:
+        entries = update.get(field, [])
+        if not isinstance(entries, list) or any(
+            not isinstance(item, dict) or not isinstance(item.get(key), (str, int))
+            for item in entries
+        ):
+            return False
+    facts = update.get('reader_known_facts', [])
+    return (isinstance(facts, list) and all(isinstance(fact, str) for fact in facts)
+            and isinstance(update.get('relationships', {}), dict)
+            and isinstance(update.get('world_state', {}), dict)
+            and isinstance(update.get('timeline'), (list, str, dict, type(None))))
+
+
+def _prompt_request(request):
+    """Keep retrieval controls out of model inputs and preserve the saved request."""
+    prompt = {key: value for key, value in request.items() if key != 'recall_chars'}
+    config = prompt.get('narrative_config')
+    if isinstance(config, dict) and isinstance(config.get('pacing'), dict) and prompt.get('word_count'):
+        pacing = {**config['pacing'], 'target_word_count': prompt['word_count']}
+        prompt['narrative_config'] = {**config, 'pacing': pacing}
+    return prompt
 
 
 class ChiefEditorAgent:
@@ -75,11 +115,23 @@ class ChiefEditorAgent:
         self.narrative_config = self.project.get('narrative_config', {})
         self.chapter_plan = self.project.get('chapter_plan', {})
         self.author_preferences = self.project.get('author_preferences', {})
-        self.previous_chapters = self._load_previous_chapters()
-        self.story_progression = self._build_story_progression()
-        self.memory = continuity.context_for_chapter(project_id, self.chapter_request.get('chapter_number'))
+        self._context_number = None
+        self.passage_context = ''
+        self.memory = ''
+        self.previous_chapters = []
+        self.story_progression = None
+        # Legacy callers can supply just a chapter ID to generate_chapter.
+        # Wait for the target before reading any history in that case.
+        if 'chapter_number' in self.chapter_request:
+            self._prepare_context()
 
         self.zep_tools = ZepToolsService()
+
+    def _prepare_context(self):
+        self._context_number = parse_chapter_number(self.chapter_request.get('chapter_number'))
+        self.previous_chapters = self._load_previous_chapters()
+        self.story_progression = self._build_story_progression()
+        self.memory = continuity.context_for_chapter(self.project_id, self._context_number)
 
 
     def _chapter_draft_max_tokens(self) -> int:
@@ -106,7 +158,7 @@ class ChiefEditorAgent:
             value = int(chapter_request.get("word_count") or chapter_request.get("target_word_count") or default)
         except (TypeError, ValueError):
             value = default
-        return max(800, min(12000, value))
+        return max(500, min(12000, value))
 
     def _build_chapter_metadata_fallback(
         self,
@@ -237,13 +289,13 @@ class ChiefEditorAgent:
 {json.dumps(conflict_result, ensure_ascii=False, indent=2)}
 
 ## 本章要求
-{json.dumps(chapter_request, ensure_ascii=False, indent=2)}
+{json.dumps(_prompt_request(chapter_request), ensure_ascii=False, indent=2)}
 
 ## 已写出的前序场景末尾（只用于承接，不要重复）
 {previous_scene_text[-1200:]}
 
 ## 前文已确认事实（按角色区分）
-{self.memory}
+{self.memory}{self.passage_context}
 
 ## 连续创作硬约束
 {self._continuation_rules(chapter_number)}
@@ -334,36 +386,46 @@ class ChiefEditorAgent:
         return metadata
 
     def _load_previous_chapters(self, limit: int = 8) -> List[Dict[str, Any]]:
-        """读取已完成章节摘要，供下一章生成承接剧情。"""
+        """同一次遍历收集近期摘要与相关正文，只有摘要进入共享上下文。"""
+        current_number = self._context_number
+        if current_number is None and 'chapter_number' in self.chapter_request:
+            self.narrative_state = {}
+            return []
         try:
             chapters = ChapterManager.list_chapters(self.project_id)
         except Exception:
+            if current_number is not None:
+                self.narrative_state = {}
             return []
 
-        current_number = None
-        try:
-            current_number = int(self.chapter_request.get('chapter_number')) if self.chapter_request.get('chapter_number') else None
-        except (TypeError, ValueError):
-            current_number = None
+        recall = PassageRecall(self.chapter_request)
 
         # Rewriting an earlier chapter must not pull the ending from the live book state.
         earlier_state = {}
         has_later_state = False
         previous = []
         for chapter in chapters:
-            try:
-                number = int(chapter.get('chapter_number') or 0)
-            except (TypeError, ValueError):
-                number = 0
+            if not isinstance(chapter, dict) or chapter.get('project_id') != self.project_id:
+                continue
+            number = parse_chapter_number(chapter.get('chapter_number'))
+            if number is None:
+                continue
+            body = chapter.get('draft_text', chapter.get('draft'))
             if current_number is not None and number >= current_number:
-                has_later_state |= bool(chapter.get('narrative_state_confirmed') or chapter.get('draft_text'))
+                has_later_state |= bool(number > current_number or body or chapter.get('summary')
+                                        or chapter.get('narrative_state_confirmed'))
                 continue
-            if (chapter.get('narrative_state_confirmed') and chapter.get('confirmed_narrative_state')
-                    and chapter.get('narrative_state_writeback_status') != 'rolled_back'):
+            if (chapter.get('generation_task_id')
+                    or chapter.get('status') in ('planning', 'generating', 'reviewing', 'rolled_back')
+                    or chapter.get('narrative_state_writeback_status') == 'rolled_back'):
+                continue
+            if chapter.get('narrative_state_confirmed') and chapter.get('confirmed_narrative_state'):
                 earlier_state = chapter['confirmed_narrative_state']
-            if not chapter.get('draft_text') and not chapter.get('summary'):
+            if current_number is not None and body and recall.terms:
+                recall.add(number, body)
+            if not body and not chapter.get('summary'):
                 continue
-            previous.append({
+            insort(previous, {
                 "chapter_id": chapter.get("chapter_id", ""),
                 "chapter_number": number,
                 "title": chapter.get("title", ""),
@@ -373,12 +435,14 @@ class ChiefEditorAgent:
                 "character_state_changes": chapter.get("character_state_changes", [])[:8],
                 "foreshadowing_changes": chapter.get("foreshadowing_changes", [])[:8],
                 "narrative_state_confirmed": bool(chapter.get("narrative_state_confirmed")),
-            })
+            }, key=lambda item: item['chapter_number'])
+            if len(previous) > limit:
+                previous.pop(0)
 
-        previous.sort(key=lambda item: item.get('chapter_number', 0))
+        self.passage_context = recall.render()
         if has_later_state:
             self.narrative_state = earlier_state
-        return previous[-limit:]
+        return previous
 
     def _build_story_progression(self) -> Dict[str, Any]:
         """构建连续章节推进上下文，防止下一章重写开篇。"""
@@ -458,12 +522,19 @@ class ChiefEditorAgent:
             chapter = ChapterManager.get_chapter(chapter_id)
             if not chapter:
                 raise ValueError(f"章节 {chapter_id} 不存在")
+            chapter_number = parse_chapter_number(chapter.get('chapter_number'))
+            if (chapter.get('project_id') != self.project_id or chapter_number is None
+                    or ('chapter_number' in self.chapter_request and chapter_number != self._context_number)):
+                raise ValueError('生成目标与当前作品或章节不一致')
+            if self._context_number is None:
+                request = self.chapter_request or chapter.get('chapter_request') or {}
+                self.chapter_request = {**request, 'chapter_number': chapter_number}
+                self._prepare_context()
 
             if progress_callback:
                 progress_callback("planning", 0, "总编正在规划章节...")
 
-            chapter_request = self.chapter_request or chapter.get('chapter_request', {})
-            chapter_number = chapter.get('chapter_number', 1)
+            chapter_request = self.chapter_request
 
             planning_result = self._plan_chapter(chapter_number, chapter_request)
 
@@ -500,13 +571,36 @@ class ChiefEditorAgent:
             if progress_callback:
                 progress_callback("drafting", 80, "章节草案生成完成，文风润色中...")
 
-            style_polish = self._polish_style(draft_result, chapter_number=chapter_number)
+            if not isinstance(draft_result, dict) or not isinstance(draft_result.get('draft_text'), str) or not draft_result['draft_text'].strip():
+                raise ValueError('未生成有效正文')
+            # An unavailable secondary call must not discard a complete manuscript.
+            incomplete = []
+            valid_state = _valid_state_update(draft_result.get('narrative_state_update'))
+            if not valid_state:
+                draft_result['narrative_state_update'] = None
+                incomplete.append('narrative_state_update')
+
+            def unavailable(name):
+                incomplete.append(name)
+                return {'status': 'incomplete', 'passed': False, 'applied': False}
+
+            def optional(name, run, *args, **kwargs):
+                try:
+                    data = run(*args, **kwargs)
+                    if not isinstance(data, dict) or not data or data.get('status') == 'incomplete':
+                        raise ValueError('Incomplete report')
+                    return data
+                except (ValueError, RuntimeError, TimeoutError, ConnectionError) as exc:
+                    logger.warning('Incomplete post-draft step %s (%s)', name, type(exc).__name__)
+                    return unavailable(name)
+
+            style_polish = optional('style_polish', self._polish_style, draft_result, chapter_number=chapter_number)
             polished_text = style_polish.get("polished_draft_text") if isinstance(style_polish, dict) else ""
-            if polished_text:
+            if polished_text and style_polish.get("applied", True):
                 draft_result["draft_text"] = polished_text
                 draft_result["style_polished"] = True
 
-            length_adjustment = self._adjust_chapter_length(
+            length_adjustment = optional('length_adjustment', self._adjust_chapter_length,
                 draft_result=draft_result,
                 chapter_request=chapter_request,
                 chapter_number=chapter_number,
@@ -522,17 +616,18 @@ class ChiefEditorAgent:
             if progress_callback:
                 progress_callback("review", 0, "世界观校验中...")
 
-            worldview_check = self._check_worldview(draft_result)
+            worldview_check = optional('worldview_check', self._check_worldview, draft_result)
 
             if progress_callback:
                 progress_callback("review", 35, "世界观校验完成，时间线检查中...")
 
-            timeline_check = self._check_timeline(draft_result)
+            timeline_check = (optional('timeline_check', self._check_timeline, draft_result)
+                              if valid_state else unavailable('timeline_check'))
 
             if progress_callback:
                 progress_callback("review", 55, "时间线检查完成，知识权限检查中...")
 
-            knowledge_permission_check = self._check_knowledge_permissions(
+            knowledge_permission_check = optional('knowledge_permission_check', self._check_knowledge_permissions,
                 draft_result=draft_result,
                 character_outputs=character_outputs,
                 chapter_request=chapter_request,
@@ -541,12 +636,12 @@ class ChiefEditorAgent:
             if progress_callback:
                 progress_callback("review", 75, "知识权限检查完成，伏笔检查中...")
 
-            foreshadowing_check = self._check_foreshadowing(draft_result)
+            foreshadowing_check = optional('foreshadowing_check', self._check_foreshadowing, draft_result)
 
             if progress_callback:
                 progress_callback("review", 85, "伏笔检查完成，人物弧光检查中...")
 
-            character_arc_check = self._check_character_arc(
+            character_arc_check = optional('character_arc_check', self._check_character_arc,
                 draft_result=draft_result,
                 character_outputs=character_outputs,
             )
@@ -554,8 +649,8 @@ class ChiefEditorAgent:
             if progress_callback:
                 progress_callback("review", 95, "人物弧光检查完成，读者体验评估中...")
 
-            reader_experience_check = self._evaluate_reader_experience(draft_result)
-            author_preference_learning = self._learn_author_preferences(
+            reader_experience_check = optional('reader_experience_check', self._evaluate_reader_experience, draft_result)
+            author_preference_learning = optional('author_preference_learning', self._learn_author_preferences,
                 draft_result=draft_result,
                 style_polish=style_polish,
                 reader_experience_check=reader_experience_check,
@@ -571,6 +666,7 @@ class ChiefEditorAgent:
             chapter.update({
                 "status": ChapterStatus.COMPLETED.value,
                 "planning": planning_result,
+                "incomplete_steps": incomplete,
                 "chief_editor_output": draft_result,
                 "character_outputs": character_outputs,
                 "conflict_output": conflict_result,
@@ -678,9 +774,12 @@ class ChiefEditorAgent:
     @stage('planning')
     def _plan_chapter(self, chapter_number: int, chapter_request: Dict) -> Dict[str, Any]:
         """章节规划：拆解本章任务"""
+        chapter_request = _prompt_request(chapter_request)
         request_str = json.dumps(chapter_request, ensure_ascii=False) if chapter_request else "无特定要求"
 
-        prompt = f"""{CHIEF_EDITOR_SYSTEM_PROMPT}
+        target_words = self._target_chapter_word_count(chapter_request)
+        prompt = f"""你是小说总编。本轮只做章节规划，不写正文，也不复述输入资料。
+请根据当前剧情、人物的知情边界与作者目标安排 1 至 4 个场景。每个字段简短具体。
 
 ## 当前小说状态
 
@@ -694,7 +793,7 @@ class ChiefEditorAgent:
 {json.dumps(self.outline, ensure_ascii=False, indent=2)}
 
 ### 已生成章节进度
-{self._story_progression_text()}
+{self._story_progression_text()}{self.passage_context}
 
 ### 当前叙事状态
 {json.dumps(self.narrative_state, ensure_ascii=False, indent=2)}
@@ -731,7 +830,7 @@ class ChiefEditorAgent:
         "consequence": "选择后果"
     }},
     "emotional_arc": "本章情绪曲线",
-    "expected_word_count": 3000
+    "expected_word_count": {target_words}
 }}
 ```"""
 
@@ -749,6 +848,9 @@ class ChiefEditorAgent:
             except json.JSONDecodeError:
                 response = {"chapter_title": f"第{chapter_number}章", "scenes": [], "chapter_goal": []}
 
+        if not isinstance(response, dict):
+            raise ValueError('章节规划格式无效')
+        response['expected_word_count'] = target_words
         return response
 
     @stage('simulation')
@@ -788,7 +890,7 @@ class ChiefEditorAgent:
 请为每个角色生成以下输出（必须用JSON格式）：
 
 ```json
-[{{
+{{"characters": [{{
     "character_name": "角色名",
     "actions": ["角色的行动1", "角色的行动2"],
     "dialogue": ["角色的对白1", "角色的对白2"],
@@ -800,7 +902,7 @@ class ChiefEditorAgent:
         "after": "变化后状态",
         "reason": "变化原因"
     }}
-}}]
+}}]}}
 ```"""
 
         response = self.llm.chat_json(
@@ -817,7 +919,9 @@ class ChiefEditorAgent:
             except json.JSONDecodeError:
                 response = []
 
-        return response if isinstance(response, list) else []
+        if isinstance(response, dict):
+            response = response.get('characters', [])
+        return [entry for entry in response if isinstance(entry, dict)] if isinstance(response, list) else []
 
     @stage('planning')
     def _push_conflict(self, planning: Dict, character_outputs: List[Dict],
@@ -833,7 +937,7 @@ class ChiefEditorAgent:
 {json.dumps(character_outputs, ensure_ascii=False, indent=2)}
 
 ## 本章要求
-{json.dumps(chapter_request, ensure_ascii=False, indent=2)}
+{json.dumps(_prompt_request(chapter_request), ensure_ascii=False, indent=2)}
 
 ## 已生成章节进度
 {self._story_progression_text()}
@@ -920,7 +1024,7 @@ class ChiefEditorAgent:
 {json.dumps(conflict_result, ensure_ascii=False, indent=2)}
 
 ## 本章要求（第 {chapter_number} 章）
-{json.dumps(chapter_request, ensure_ascii=False, indent=2)}
+{json.dumps(_prompt_request(chapter_request), ensure_ascii=False, indent=2)}
 
 ## 世界观
 {json.dumps(self.world, ensure_ascii=False, indent=2)}
@@ -929,7 +1033,7 @@ class ChiefEditorAgent:
 {json.dumps(self.narrative_state, ensure_ascii=False, indent=2)}
 
 ## 已生成章节进度
-{self._story_progression_text()}
+{self._story_progression_text()}{self.passage_context}
 
 ## 连续创作硬约束
 {self._continuation_rules(chapter_number)}
@@ -1007,18 +1111,7 @@ class ChiefEditorAgent:
             raise
 
         if isinstance(response, str):
-            try:
-                response = json.loads(response)
-            except json.JSONDecodeError:
-                response = {
-                    "title": f"第{chapter_number}章",
-                    "summary": "生成失败，请重试",
-                    "draft_text": "章节生成失败",
-                    "character_state_changes": [],
-                    "foreshadowing_changes": [],
-                    "next_chapter_hook": "",
-                }
-
+            response = json.loads(response)
         return response
 
     def _polish_style(self, draft_result: Dict, chapter_number: int = 0) -> Dict[str, Any]:
@@ -1092,22 +1185,18 @@ class ChiefEditorAgent:
                 return {
                     "polished_draft_text": draft_text,
                     "style_notes": ["文风润色因上游超时跳过，保留草案原文"],
+                    "status": "incomplete",
                     "changed_summary": "润色跳过",
                     "risk_level": "中",
                     "applied": False,
                 }
             raise
 
-        if isinstance(response, str):
-            try:
-                response = json.loads(response)
-            except json.JSONDecodeError:
-                response = {}
-
-        if not isinstance(response, dict):
-            response = {}
-
-        polished = str(response.get("polished_draft_text") or "").strip()
+        response = _review_object(response)
+        if (not isinstance(response.get('polished_draft_text'), str)
+                or not isinstance(response.get('applied', True), bool)):
+            raise ValueError('Invalid polished draft')
+        polished = response['polished_draft_text'].strip()
         if not polished or len(polished) < max(20, int(len(draft_text) * 0.25)):
             response["polished_draft_text"] = draft_text
             response["applied"] = False
@@ -1128,8 +1217,8 @@ class ChiefEditorAgent:
         """整章长度归一：只压缩/微扩写正文，不改剧情骨架与状态元数据。"""
         draft_text = str(draft_result.get("draft_text") or "").strip()
         target_words = self._target_chapter_word_count(chapter_request)
-        min_words = int(chapter_request.get("min_word_count") or max(800, target_words * 0.88))
-        max_words = int(chapter_request.get("max_word_count") or max(min_words + 200, target_words * 1.18))
+        min_words = int(chapter_request.get("min_word_count") or max(440, target_words * 0.88))
+        max_words = int(chapter_request.get("max_word_count") or max(min_words + 100, target_words * 1.18))
         current_len = len(draft_text)
 
         if not draft_text:
@@ -1210,7 +1299,8 @@ class ChiefEditorAgent:
             logger.warning("章节长度调整失败，保留原文: chapter=%s error=%s", chapter_number, exc)
             return {
                 "adjusted_draft_text": draft_text,
-                "changed_summary": f"长度调整失败，保留原文: {exc}",
+                "changed_summary": "长度调整失败，保留原文",
+                "status": "incomplete",
                 "risk_level": "中",
                 "applied": False,
                 "before_length": current_len,
@@ -1218,15 +1308,20 @@ class ChiefEditorAgent:
                 "target_range": [min_words, max_words],
             }
 
-        if not isinstance(response, dict):
-            response = {}
-
-        adjusted = str(response.get("adjusted_draft_text") or "").strip()
+        response = _review_object(response)
+        if (not isinstance(response.get('adjusted_draft_text'), str)
+                or not isinstance(response.get('applied', True), bool)):
+            raise ValueError('Invalid length adjustment')
+        adjusted = response['adjusted_draft_text'].strip()
         adjusted_len = len(adjusted)
-        if not adjusted or adjusted_len < max(300, int(min_words * 0.65)):
+        def outside(length):
+            return max(0, min_words - length, length - max_words)
+
+        if (not adjusted or adjusted_len < max(300, int(min_words * 0.65))
+                or outside(adjusted_len) >= outside(current_len)):
             return {
                 "adjusted_draft_text": draft_text,
-                "changed_summary": "长度调整输出过短，保留原文",
+                "changed_summary": "调整结果未改善篇幅或过短，保留原文",
                 "risk_level": "中",
                 "applied": False,
                 "before_length": current_len,
@@ -1302,16 +1397,15 @@ class ChiefEditorAgent:
             temperature=Config.NOVEL_CHAPTER_AGENT_TEMPERATURE,
         )
 
-        if isinstance(response, str):
-            try:
-                response = json.loads(response)
-            except json.JSONDecodeError:
-                response = {}
-        if not isinstance(response, dict):
-            response = {}
+        response = _review_object(response)
+        if (response.get("status") == "incomplete"
+                or response.get("risk_level") not in ("低", "中", "高")
+                or not isinstance(response.get("passed"), bool)):
+            raise ValueError("Invalid or incomplete character arc review")
+
         return {
-            "risk_level": response.get("risk_level", "低"),
-            "passed": response.get("passed", True),
+            "risk_level": response["risk_level"],
+            "passed": response["passed"],
             "arc_changes": response.get("arc_changes", []),
             "ooc_risks": response.get("ooc_risks", []),
             "next_arc_suggestions": response.get("next_arc_suggestions", []),
@@ -1359,27 +1453,26 @@ class ChiefEditorAgent:
             temperature=Config.NOVEL_CHAPTER_AGENT_TEMPERATURE,
         )
 
-        if isinstance(response, str):
-            try:
-                response = json.loads(response)
-            except json.JSONDecodeError:
-                response = {}
-        if not isinstance(response, dict):
-            response = {}
+        response = _review_object(response)
+        if response.get("status") == "incomplete" or response.get("risk_level") not in ("低", "中", "高"):
+            raise ValueError("Invalid or incomplete reader experience review")
 
-        def score(key: str, default: int = 7) -> int:
-            try:
-                value = int(response.get(key, default))
-            except (TypeError, ValueError):
-                value = default
-            return max(0, min(10, value))
+        def score(key: str) -> int:
+            value = response.get(key)
+            if isinstance(value, str):
+                value = float(value)
+            if isinstance(value, float) and value.is_integer():
+                value = int(value)
+            if type(value) is not int or not 0 <= value <= 10:
+                raise ValueError(f"Invalid or missing {key}")
+            return value
 
         return {
             "hook_score": score("hook_score"),
             "tension_score": score("tension_score"),
             "clarity_score": score("clarity_score"),
             "payoff_score": score("payoff_score"),
-            "risk_level": response.get("risk_level", "低"),
+            "risk_level": response["risk_level"],
             "boring_segments": response.get("boring_segments", []),
             "reader_questions": response.get("reader_questions", []),
             "suggestions": response.get("suggestions", []),
@@ -1404,7 +1497,7 @@ class ChiefEditorAgent:
 {json.dumps(existing, ensure_ascii=False, indent=2)}
 
 ## 本章作者要求
-{json.dumps(chapter_request, ensure_ascii=False, indent=2)}
+{json.dumps(_prompt_request(chapter_request), ensure_ascii=False, indent=2)}
 
 ## 最终章节
 {json.dumps({k: draft_result.get(k) for k in ('title', 'summary', 'draft_text', 'next_chapter_hook')}, ensure_ascii=False, indent=2)}
@@ -1439,15 +1532,11 @@ class ChiefEditorAgent:
             temperature=Config.NOVEL_CHAPTER_AGENT_TEMPERATURE,
         )
 
-        if isinstance(response, str):
-            try:
-                response = json.loads(response)
-            except json.JSONDecodeError:
-                response = {}
-        if not isinstance(response, dict):
-            response = {}
+        response = _review_object(response)
 
-        learned = response.get("learned_preferences") if isinstance(response.get("learned_preferences"), dict) else {}
+        learned = response.get('learned_preferences')
+        if not isinstance(learned, dict) or response.get('status') == 'incomplete':
+            raise ValueError('Invalid author preference report')
         try:
             confidence = float(response.get("confidence", 0.5))
         except (TypeError, ValueError):
@@ -1494,13 +1583,7 @@ class ChiefEditorAgent:
             temperature=Config.NOVEL_CHAPTER_AGENT_TEMPERATURE,
         )
 
-        if isinstance(response, str):
-            try:
-                response = json.loads(response)
-            except json.JSONDecodeError:
-                response = {"risk_level": "低", "issues": [], "passed": True}
-
-        return response
+        return _review_object(response)
 
     @stage('review')
     def _check_foreshadowing(self, draft_result: Dict) -> Dict[str, Any]:
@@ -1538,13 +1621,7 @@ class ChiefEditorAgent:
             temperature=Config.NOVEL_CHAPTER_AGENT_TEMPERATURE,
         )
 
-        if isinstance(response, str):
-            try:
-                response = json.loads(response)
-            except json.JSONDecodeError:
-                response = {"new_foreshadowing": [], "reinforced_foreshadowing": [], "should_payoff": [], "overall_assessment": "检查完成"}
-
-        return response
+        return _review_object(response)
 
     @stage('review')
     def _check_timeline(self, draft_result: Dict) -> Dict[str, Any]:
@@ -1586,13 +1663,7 @@ class ChiefEditorAgent:
             temperature=Config.NOVEL_CHAPTER_AGENT_TEMPERATURE,
         )
 
-        if isinstance(response, str):
-            try:
-                response = json.loads(response)
-            except json.JSONDecodeError:
-                response = {"risk_level": "低", "passed": True, "timeline_risks": [], "suggestions": []}
-
-        return response if isinstance(response, dict) else {"risk_level": "低", "passed": True, "timeline_risks": [], "suggestions": []}
+        return _review_object(response)
 
     @stage('review')
     def _check_knowledge_permissions(
@@ -1658,27 +1729,7 @@ class ChiefEditorAgent:
             temperature=Config.NOVEL_CHAPTER_AGENT_TEMPERATURE,
         )
 
-        if isinstance(response, str):
-            try:
-                response = json.loads(response)
-            except json.JSONDecodeError:
-                response = {
-                    "risk_level": "低",
-                    "passed": True,
-                    "permission_violations": [],
-                    "premature_reveals": [],
-                    "safe_reveals": [],
-                    "suggestions": [],
-                }
-
-        return response if isinstance(response, dict) else {
-            "risk_level": "低",
-            "passed": True,
-            "permission_violations": [],
-            "premature_reveals": [],
-            "safe_reveals": [],
-            "suggestions": [],
-        }
+        return _review_object(response)
 
     @stage('chat')
     def chat(self, message: str, chat_history: List[Dict] = None,
@@ -1807,6 +1858,8 @@ class ChiefEditorAgent:
 
     def _build_context(self) -> str:
         """构建用于LLM的上下文信息"""
+        if self.story_progression is None:
+            self._prepare_context()
         parts = []
         if self.memory:
             parts.append('### 作者已确认的前文事实（按角色区分）\n' + self.memory)

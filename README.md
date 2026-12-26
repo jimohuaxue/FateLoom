@@ -68,6 +68,12 @@ FateLoom is built for creators, researchers, and tool builders who want to ask:
 | Novel Flow | Supports character cards, narrative config, chapter generation, checkpoint, and rollback. |
 | Style Control | Extracts abstract writing-style features from reference books without copying source text. |
 
+## Editing and story continuity
+
+- Compare a [selection rewrite](docs/SELECTION-REWRITE.md) paragraph by paragraph. Apply only checked changes and undo before further edits. Exports read the saved manuscript.
+- Review [character memories and plot threads](docs/CONTINUITY.md) against quoted lines before accepting suggestions. [Earlier passages](docs/PASSAGE-RECALL.md) can be retrieved locally for planning and drafting, with a configurable character budget.
+- Choose [models and rates](docs/CHAPTER-USAGE.md) by book and stage. Track token counts, retries and missing usage. The desktop stores new keys in [Windows Credential Manager](docs/MODEL_KEYS.md). Servers can load read-only secret files.
+
 ## Resume a manuscript
 
 Search the novel library by title, genre, premise or theme. Open an existing chapter from the chapter list, or export saved prose as TXT or Markdown. During regeneration, exports use the last saved text. They omit working drafts and chapters with no saved prose.

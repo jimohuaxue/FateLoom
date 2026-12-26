@@ -1,6 +1,6 @@
 {
   "name": "fateloom",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "织命录 FateLoom - 多智能体小说创作与剧情推演引擎",
   "scripts": {
     "setup": "npm install && cd frontend && npm install",
