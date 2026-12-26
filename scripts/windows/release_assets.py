@@ -34,7 +34,7 @@ def digest(path):
 def check_paths(paths, *, source=False):
     """Run on staging, and again on both archives before publication."""
     probes = {'workspace_check.js', 'interruption_fixture.py', 'interruption_check.js',
-              'check_credentials.py', 'test_upgrade.py', 'test_workspace.py'}
+              'check_credentials.py', 'check_simulation.py', 'test_upgrade.py', 'test_workspace.py'}
     for path in paths:
         parts = path.replace('\\', '/').lower().rstrip('/').split('/')
         name = parts[-1]

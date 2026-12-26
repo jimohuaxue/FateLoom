@@ -105,6 +105,10 @@ jobs:
           if (!(Test-Path "$target\FateLoom.exe") -or !(Test-Path "$engine\runtime\python.exe")) { throw 'Incomplete installation' }
           python scripts/windows/check_credentials.py $engine
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($env:EDITION -eq 'full') {
+            python scripts/windows/check_simulation.py $engine
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
           & "$engine\runtime\python.exe" -I -B -X utf8 -c "import fitz,sqlite3; print('PDF and SQLite',fitz.VersionBind,sqlite3.sqlite_version)"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/windows/test_window.py $engine

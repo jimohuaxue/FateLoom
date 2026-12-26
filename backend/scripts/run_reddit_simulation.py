@@ -38,6 +38,7 @@ sys.path.insert(0, _backend_dir)
 
 # 加载项目根目录的 .env 文件（包含 LLM_API_KEY 等配置）
 from dotenv import load_dotenv
+from simulation_actions import SimulationActionError, prepare_actions, seed_posts
 _env_file = os.path.join(_project_root, '.env')
 if os.path.exists(_env_file):
     load_dotenv(_env_file)
@@ -458,9 +459,7 @@ class RedditSimulationRunner:
         
         if llm_base_url:
             os.environ["OPENAI_API_BASE_URL"] = llm_base_url
-        
-        print(f"LLM配置: model={llm_model}, base_url={llm_base_url[:40] if llm_base_url else '默认'}...")
-        
+
         return ModelFactory.create(
             model_platform=ModelPlatformType.OPENAI,
             model_type=llm_model,
@@ -559,8 +558,7 @@ class RedditSimulationRunner:
         print("加载Agent Profile...")
         profile_path = self._get_profile_path()
         if not os.path.exists(profile_path):
-            print(f"错误: Profile文件不存在: {profile_path}")
-            return
+            raise FileNotFoundError('Missing simulation profile')
         
         self.agent_graph = await generate_reddit_agent_graph(
             profile_path=profile_path,
@@ -568,6 +566,8 @@ class RedditSimulationRunner:
             available_actions=self.AVAILABLE_ACTIONS,
         )
         
+        prepare_actions(self.agent_graph, model.model_type)
+
         db_path = self._get_db_path()
         if os.path.exists(db_path):
             os.remove(db_path)
@@ -592,33 +592,9 @@ class RedditSimulationRunner:
         event_config = self.config.get("event_config", {})
         initial_posts = event_config.get("initial_posts", [])
         
-        if initial_posts:
-            print(f"执行初始事件 ({len(initial_posts)}条初始帖子)...")
-            initial_actions = {}
-            for post in initial_posts:
-                agent_id = post.get("poster_agent_id", 0)
-                content = post.get("content", "")
-                try:
-                    agent = self.env.agent_graph.get_agent(agent_id)
-                    if agent in initial_actions:
-                        if not isinstance(initial_actions[agent], list):
-                            initial_actions[agent] = [initial_actions[agent]]
-                        initial_actions[agent].append(ManualAction(
-                            action_type=ActionType.CREATE_POST,
-                            action_args={"content": content}
-                        ))
-                    else:
-                        initial_actions[agent] = ManualAction(
-                            action_type=ActionType.CREATE_POST,
-                            action_args={"content": content}
-                        )
-                except Exception as e:
-                    print(f"  警告: 无法为Agent {agent_id}创建初始帖子: {e}")
-            
-            if initial_actions:
-                await self.env.step(initial_actions)
-                print(f"  已发布 {len(initial_actions)} 条初始帖子")
-        
+        count = await seed_posts(self.env, initial_posts or [], ManualAction, ActionType.CREATE_POST)
+        print(f"已发布 {count} 条初始帖子")
+
         # 主模拟循环
         print("\n开始模拟循环...")
         start_time = datetime.now()
@@ -762,8 +738,8 @@ if __name__ == "__main__":
         asyncio.run(main())
     except KeyboardInterrupt:
         print("\n程序被中断")
-    except SystemExit:
-        pass
+    except SimulationActionError:
+        print('角色模型未返回有效动作。请检查模型服务和工具调用支持。', file=sys.stderr)
+        sys.exit(3)
     finally:
         print("模拟进程已退出")
-

@@ -101,7 +101,7 @@ def test_display_desktop_version_on_home():
 
 
 @pytest.mark.parametrize('tool', ['workspace_check.js', 'interruption_fixture.py', 'interruption_check.js',
-                                  'check_credentials.py', 'test_upgrade.py', '.env.local', '.env.bak',
+                                  'check_credentials.py', 'check_simulation.py', 'test_upgrade.py', '.env.local', '.env.bak',
                                   'logs/desktop.log', 'logs/engine.log.1', 'fateloom.sqlite3-wal',
                                   'uploads/novel_chapters/sample/usage.json', 'secrets/llm_api_key'])
 def test_never_publish_test_instrumentation(tmp_path, release, tool):
