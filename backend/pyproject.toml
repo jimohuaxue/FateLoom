@@ -1,0 +1,60 @@
+[project]
+name = "fateloom-backend"
+version = "0.2.0"
+description = "FateLoom / 织命录 - 多智能体小说创作与剧情推演引擎"
+requires-python = ">=3.11"
+license = "AGPL-3.0-only"
+authors = [
+    { name = "FateLoom Team" }
+]
+
+dependencies = [
+    # 核心框架
+    "flask>=3.0.0",
+    "flask-cors>=6.0.0",
+    
+    # LLM 相关
+    "openai>=1.0.0",
+    
+    # 文件处理
+    "PyMuPDF>=1.24.0",
+    # 编码检测（支持非UTF-8编码的文本文件）
+    "charset-normalizer>=3.0.0",
+    "chardet>=5.0.0",
+    
+    # 工具库
+    "python-dotenv>=1.0.0",
+    "pydantic>=2.0.0",
+    "psycopg2-binary>=2.9.9",
+]
+
+[project.optional-dependencies]
+simulation = [
+    "camel-oasis==0.2.5",
+    "camel-ai==0.2.78",
+]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "pipreqs>=0.5.0",
+]
+server = [
+    "waitress>=3.0.2,<4",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]

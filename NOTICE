@@ -1,0 +1,16 @@
+FateLoom / 织命录
+
+This project includes derivative work and adaptations based on:
+
+MiroFish
+https://github.com/666ghj/MiroFish
+
+MiroFish is licensed under the GNU Affero General Public License v3.0.
+FateLoom is distributed under the same license for compatibility.
+
+FateLoom narrows the original multi-agent prediction workflow toward
+fictional world modeling, narrative simulation, character fate forecasting,
+and long-form novel generation.
+
+Unless otherwise stated, additional modifications in this repository are
+copyright (c) 2026 the FateLoom contributors.

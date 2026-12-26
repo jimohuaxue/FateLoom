@@ -1,0 +1,255 @@
+name: Windows desktop
+
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: Windows x64 edition
+        type: choice
+        required: true
+        default: both
+        options: [both, writing, full]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-desktop-${{ github.event_name }}-${{ github.ref }}-${{ inputs.edition || 'both' }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
+
+jobs:
+  verify:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    uses: ./.github/workflows/test.yml
+
+  build:
+    name: Windows x64 / ${{ matrix.edition }}
+    runs-on: windows-2025
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: ${{ fromJSON(inputs.edition == 'writing' && '["writing"]' || inputs.edition == 'full' && '["full"]' || '["writing","full"]') }}
+    env:
+      EDITION: ${{ matrix.edition }}
+      PYTHONUTF8: '1'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.13.16'
+          checksum: 340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351
+          enable-cache: false
+
+      - name: Require an exact desktop version for release tags
+        if: github.ref_type == 'tag'
+        run: python scripts/windows/release_assets.py "$env:GITHUB_REF_NAME"
+
+      - name: Install verified Inno Setup 6.7.4
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup.exe'
+          $target = Join-Path $env:RUNNER_TEMP 'InnoSetup'
+          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $installer -MaximumRetryCount 3
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') {
+            throw 'Inno Setup checksum mismatch'
+          }
+          $process = Start-Process $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$target`"") -PassThru -Wait
+          if ($process.ExitCode -ne 0 -or !(Test-Path "$target\ISCC.exe")) { throw "Inno Setup installation failed ($($process.ExitCode))" }
+
+      - name: Build portable ZIP and installer, then run the bundled server tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          uv lock --check --directory backend
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/windows/build_desktop.py "$env:RUNNER_TEMP\fl" --edition $env:EDITION --iscc "$env:RUNNER_TEMP\InnoSetup\ISCC.exe"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Test a fresh installation and prepare downloads
+        shell: pwsh
+        env:
+          FL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:FL_RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Fresh installs require a GitHub-hosted runner' }
+          $out = Join-Path $env:RUNNER_TEMP 'downloads'
+          $target = Join-Path $env:RUNNER_TEMP '全新 安装'
+          if (Test-Path -LiteralPath $target) { throw 'Installation directory already exists' }
+          New-Item -ItemType Directory -Path $out | Out-Null
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          $label = if ($env:EDITION -eq 'writing') { 'Writing' } else { 'Full' }
+          $base = "FateLoom-$version-$label-Windows-x64"
+          $setup = Get-Item "$env:RUNNER_TEMP\fl\$base-Setup.exe"
+          $portable = Get-Item "$env:RUNNER_TEMP\fl\$base-Portable.zip"
+          $process = Start-Process $setup.FullName -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$target`"") -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer exited with $($process.ExitCode)" }
+          $engine = "$target\resources\engine"
+          if (!(Test-Path "$target\FateLoom.exe") -or !(Test-Path "$engine\runtime\python.exe")) { throw 'Incomplete installation' }
+          python scripts/windows/check_credentials.py $engine
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($env:EDITION -eq 'full') {
+            python scripts/windows/check_simulation.py $engine
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          & "$engine\runtime\python.exe" -I -B -X utf8 -c "import fitz,sqlite3; print('PDF and SQLite',fitz.VersionBind,sqlite3.sqlite_version)"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/windows/test_window.py $engine
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/windows/test_workspace.py $target "$env:RUNNER_TEMP\窗口 测试"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m zipfile -t $portable.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item -LiteralPath $setup.FullName,$portable.FullName -Destination $out
+          git archive --format=zip --prefix=FateLoom/ --output="$out\FateLoom-$version-Source.zip" HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $files = Get-ChildItem $out -File | Sort-Object Name
+          if ($files.Count -ne 3) { throw 'Incomplete download bundle' }
+          $files | ForEach-Object { "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() )  $($_.Name)" } | Set-Content "$out\SHA256SUMS.txt" -Encoding ascii
+          "### $base (unsigned)" >> $env:GITHUB_STEP_SUMMARY
+          "Source commit $env:GITHUB_SHA" >> $env:GITHUB_STEP_SUMMARY
+          Get-Content "$out\SHA256SUMS.txt" | ForEach-Object { "- ``$_``" >> $env:GITHUB_STEP_SUMMARY }
+
+      - name: Upload tested Windows files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: FateLoom-${{ matrix.edition }}-Windows-x64
+          path: ${{ runner.temp }}/downloads/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+          overwrite: true
+
+  upgrade:
+    name: Windows x64 upgrade and uninstall / ${{ matrix.edition }}
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: ${{ fromJSON(inputs.edition == 'writing' && '["writing"]' || inputs.edition == 'full' && '["full"]' || '["writing","full"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: FateLoom-${{ matrix.edition }}-Windows-x64
+          path: ${{ runner.temp }}/candidate
+          digest-mismatch: error
+      - name: Upgrade v0.1.0, uninstall and reopen the same library from the ZIP
+        shell: pwsh
+        env:
+          EDITION: ${{ matrix.edition }}
+          FL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          PYTHONUTF8: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/windows/test_upgrade.py $env:EDITION "$env:RUNNER_TEMP\candidate"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  prepare:
+    name: Verify both Electron downloads
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [verify, build, upgrade]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check release provenance
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          python3 scripts/windows/release_assets.py "$GITHUB_REF_NAME"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: FateLoom-*-Windows-x64
+          path: builds
+          digest-mismatch: error
+      - name: Verify checksums, edition, version and source commit
+        run: |
+          python3 scripts/windows/release_assets.py "$GITHUB_REF_NAME" "$GITHUB_SHA" builds public
+          (cd public && sha256sum -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-release
+          path: public/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  publish:
+    name: Publish tested Windows downloads
+    needs: prepare
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-release
+          path: public
+          digest-mismatch: error
+      - name: Publish only after all checks pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          base="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          url="$base/releases/download/$tag"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+          (cd public && sha256sum -c SHA256SUMS.txt)
+          cat > notes.md <<EOF
+          **Windows 10 / 11 x64 · Electron** · 只需下载一个文件。无需另装 Python、Node.js 或数据库。
+
+          | 版本 | 安装版 | 免安装版 |
+          | --- | --- | --- |
+          | 写作版 Writing（推荐）· 小说创作、审稿、知识图谱、剧情分支 | [下载安装程序]($url/FateLoom-Writing-Windows-x64-Setup.exe) | [下载 ZIP]($url/FateLoom-Writing-Windows-x64-Portable.zip) |
+          | 完整版 Full · 包含写作功能和社交平台推演依赖 | [下载安装程序]($url/FateLoom-Full-Windows-x64-Setup.exe) | [下载 ZIP]($url/FateLoom-Full-Windows-x64-Portable.zip) |
+
+          章节审阅支持[选段改写、逐段采纳和撤销]($base/blob/$tag/docs/SELECTION-REWRITE.md)。从本章提取的[角色记忆与伏笔]($base/blob/$tag/docs/CONTINUITY.md)由作者确认后入库。写下一章时可以[按目标检索前文]($base/blob/$tag/docs/PASSAGE-RECALL.md)。
+
+          安装版双击运行，免安装版请完整解压后运行 **FateLoom.exe**。请自行配置模型服务。模型请求可能收费，可[设置分阶段模型、费率和预算]($base/blob/$tag/docs/CHAPTER-USAGE.md)。程序不含密钥或模型权重，旧用户可在设置中[迁移明文密钥]($base/blob/$tag/docs/MODEL_KEYS.md)。
+
+          两个版本共用书库，升级前请退出并[备份作品]($base/blob/$tag/docs/BACKUP.md)。新书库默认使用 SQLite，旧文件库不自动迁移。程序未签名，Windows 可能提示未知发布者，请核对[校验值]($url/SHA256SUMS.txt)。
+
+          [对应源码]($url/FateLoom-${tag#v}-Source.zip) · [构建记录]($base/actions/runs/$GITHUB_RUN_ID) · [提交]($base/commit/$GITHUB_SHA)
+          EOF
+          gh release create "$tag" public/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --target "$GITHUB_SHA" --title "织命录 FateLoom $tag · Windows x64" --notes-file notes.md --latest
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > release.json
+          jq -e '(.draft == false) and (.prerelease == false) and (.assets | length == 6)' release.json
+          for asset in public/*; do
+            actual=$(sha256sum "$asset" | cut -d ' ' -f1)
+            jq -e --arg name "${asset##*/}" --arg hash "sha256:$actual" \
+              'any(.assets[]; .name == $name and .digest == $hash and .state == "uploaded")' release.json
+          done
+          jq -r .html_url release.json >> "$GITHUB_STEP_SUMMARY"
