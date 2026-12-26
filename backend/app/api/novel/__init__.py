@@ -26,3 +26,5 @@ from . import state  # noqa: E402,F401
 from . import generation  # noqa: E402,F401
 from . import chapters  # noqa: E402,F401
 from . import style_controller  # noqa: E402,F401
+from . import continuity  # noqa: E402,F401
+from . import usage  # noqa: E402,F401

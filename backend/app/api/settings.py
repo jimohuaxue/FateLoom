@@ -1,19 +1,41 @@
 import os
+from functools import wraps
+from threading import RLock
 from urllib.parse import quote, urlparse, urlunparse
-from flask import request, jsonify
+from flask import current_app, request, jsonify
 from dotenv import set_key
 from openai import OpenAI
 from . import settings_bp
-from ..config import Config
+from ..config import Config, credentials
+from ..model_credentials import CredentialError, KEYS
 from .. import writing_store
 
 
+_settings_lock = RLock()
+
+
+def _serialized(view):
+    @wraps(view)
+    def wrapped(**kwargs):
+        with _settings_lock:
+            try:
+                return view(**kwargs)
+            except CredentialError as exc:
+                return jsonify(success=False, error=str(exc)), 409
+            except (OSError, UnicodeError):
+                return jsonify(success=False, error='无法读写设置，请检查文件权限。'), 503
+    return wrapped
+
+
+def _sync_keys():
+    for name in KEYS:
+        value = os.environ.get(name, '')
+        setattr(Config, name, value)
+        current_app.config[name] = value
+
+
 def _mask_key(key):
-    if not key:
-        return ''
-    if len(key) <= 8:
-        return '****'
-    return key[:4] + '****' + key[-4:]
+    return '****' if key else ''
 
 
 def _resolve(form_val, config_val):
@@ -110,11 +132,13 @@ def _build_timeline_database_url(host, port, base_url=None):
 
 
 @settings_bp.route('', methods=['GET'])
+@_serialized
 def get_settings():
     timeline_db = _parse_timeline_database_url('' if writing_store.current else Config.TIMELINE_DATABASE_URL)
     return jsonify({
         'success': True,
         'data': {
+            'credentials': credentials.status(),
             'llm_api_key': _mask_key(Config.LLM_API_KEY),
             'llm_base_url': Config.LLM_BASE_URL or '',
             'llm_model_name': Config.LLM_MODEL_NAME or '',
@@ -130,10 +154,10 @@ def get_settings():
             'default_chunk_size': Config.DEFAULT_CHUNK_SIZE,
             'default_chunk_overlap': Config.DEFAULT_CHUNK_OVERLAP,
             'oasis_default_max_rounds': Config.OASIS_DEFAULT_MAX_ROUNDS,
-            'llm_boost_api_key': _mask_key(os.environ.get('LLM_BOOST_API_KEY', '')),
+            'llm_boost_api_key': _mask_key(Config.LLM_BOOST_API_KEY),
             'llm_boost_base_url': os.environ.get('LLM_BOOST_BASE_URL', ''),
             'llm_boost_model_name': os.environ.get('LLM_BOOST_MODEL_NAME', ''),
-            'has_llm_boost_key': bool(os.environ.get('LLM_BOOST_API_KEY')),
+            'has_llm_boost_key': bool(Config.LLM_BOOST_API_KEY),
             'report_agent_max_tool_calls': Config.REPORT_AGENT_MAX_TOOL_CALLS,
             'report_agent_min_tool_calls': Config.REPORT_AGENT_MIN_TOOL_CALLS,
             'report_agent_max_reflection_rounds': Config.REPORT_AGENT_MAX_REFLECTION_ROUNDS,
@@ -150,34 +174,41 @@ def get_settings():
 
 
 @settings_bp.route('', methods=['POST'])
+@_serialized
 def save_settings():
     data = request.get_json() or {}
+    if not isinstance(data, dict):
+        return jsonify(success=False, error='设置格式错误'), 400
 
     env_path = os.path.join(Config.DATA_DIR, '.env')
     os.makedirs(Config.DATA_DIR, exist_ok=True)
 
+    changes = {}
+    for name in KEYS:
+        value = data.get(name.lower())
+        if value is None:
+            continue
+        if not isinstance(value, str) or any(c in value for c in '\0\r\n'):
+            return jsonify(success=False, error='密钥必须是单行文本。'), 400
+        if value.strip() and '****' not in value:
+            changes[name] = value.strip()
+
     string_field_map = {
-        'llm_api_key': 'LLM_API_KEY',
         'llm_base_url': 'LLM_BASE_URL',
         'llm_model_name': 'LLM_MODEL_NAME',
         'local_graph_dir': 'LOCAL_GRAPH_DIR',
-        'llm_boost_api_key': 'LLM_BOOST_API_KEY',
         'llm_boost_base_url': 'LLM_BOOST_BASE_URL',
         'llm_boost_model_name': 'LLM_BOOST_MODEL_NAME',
     }
 
+    updates = {}
     for field, env_var in string_field_map.items():
         if field not in data or (field == 'local_graph_dir' and writing_store.current):
             continue
         value = data.get(field, '')
         if value is None or '****' in str(value):
             continue
-        if field in {'llm_api_key', 'llm_boost_api_key'} and not value:
-            continue
-        saved_value = str(value).strip()
-        _save_env_value(env_path, env_var, saved_value)
-        if env_var == 'LOCAL_GRAPH_DIR':
-            Config.LOCAL_GRAPH_DIR = saved_value or None
+        updates[env_var] = str(value).strip()
 
     numeric_fields = {
         'llm_timeout_seconds': ('LLM_TIMEOUT_SECONDS', _coerce_float, 1, 3600),
@@ -219,8 +250,7 @@ def save_settings():
     if current_report_min > current_report_max:
         return jsonify({'success': False, 'error': 'report_agent_min_tool_calls 不能大于 report_agent_max_tool_calls'}), 400
 
-    for env_var, value in parsed_numeric_values.items():
-        _save_env_value(env_path, env_var, value)
+    updates.update(parsed_numeric_values)
 
     timeline_host = (data.get('timeline_database_host') or '').strip()
     timeline_port = (data.get('timeline_database_port') or '').strip()
@@ -230,9 +260,36 @@ def save_settings():
         except ValueError as exc:
             return jsonify({'success': False, 'error': str(exc)}), 400
 
-        _save_env_value(env_path, 'TIMELINE_DATABASE_URL', timeline_url)
+        updates['TIMELINE_DATABASE_URL'] = timeline_url
+
+    if changes:
+        try:
+            credentials.save(changes)
+        finally:
+            _sync_keys()
+    for env_var, value in updates.items():
+        _save_env_value(env_path, env_var, value)
+        if env_var == 'LOCAL_GRAPH_DIR':
+            Config.LOCAL_GRAPH_DIR = value or None
 
     return jsonify({'success': True})
+
+
+@settings_bp.post('/credentials/copy', defaults={'cleanup': False})
+@settings_bp.post('/credentials/cleanup', defaults={'cleanup': True})
+@_serialized
+def migrate_credential(cleanup):
+    body = request.get_json(silent=True)
+    fields = {name.lower(): name for name in KEYS}
+    if not isinstance(body, dict) or body.get('key') not in tuple(fields):
+        return jsonify(success=False, error='请选择主模型或加速模型密钥。'), 400
+    if cleanup and body.get('confirm') is not True:
+        return jsonify(success=False, error='请单独确认清理旧密钥。'), 400
+    try:
+        credentials.migrate(fields[body['key']], cleanup=cleanup)
+    finally:
+        _sync_keys()
+    return jsonify(success=True, data=credentials.status())
 
 
 @settings_bp.route('/fetch-models', methods=['POST'])
@@ -250,5 +307,6 @@ def fetch_models():
         models = client.models.list()
         model_ids = sorted([m.id for m in models.data])
         return jsonify({'success': True, 'data': {'models': model_ids}})
-    except Exception as e:
-        return jsonify({'success': False, 'error': str(e)})
+    except Exception:
+        # Provider error bodies can include the submitted Authorization value.
+        return jsonify(success=False, error='无法获取模型列表，请检查接口地址和密钥。')

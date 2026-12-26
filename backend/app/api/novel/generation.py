@@ -3,6 +3,7 @@
 from datetime import datetime
 
 from ... import writing_store as library
+from ...chapter_usage import track
 from .utils import *  # noqa: F403, F401
 from . import utils as _novel_utils
 from . import _compat_threading
@@ -367,10 +368,11 @@ def _start_chapter_generation_task(
                     current_chapter['progress_message'] = message
                     chapter_repo.save(current_chapter)
 
-            result = agent.generate_chapter(
-                chapter_id=chapter_id,
-                progress_callback=progress_callback,
-            )
+            with track(project_id, chapter_id, 'regenerate' if is_regeneration else 'generate'):
+                result = agent.generate_chapter(
+                    chapter_id=chapter_id,
+                    progress_callback=progress_callback,
+                )
 
             if not (result.get('draft_text') or '').strip():
                 raise ValueError(t('novel.recovery.noChapters'))
@@ -636,26 +638,26 @@ def chat_with_chapter_agent():
 
         from ...services.chapter_agent import ChiefEditorAgent
 
-        chapter_context = None
-        if chapter_id:
-            chapter = chapter_repo.get(chapter_id)
-            if chapter:
-                chapter_context = chapter.get('confirmed_narrative_state') or chapter.get('narrative_state_update')
+        chapter = chapter_repo.get(chapter_id) if chapter_id else None
+        if not chapter or chapter.get('project_id') != project_id:
+            return jsonify(success=False, error=t('novel.recovery.chapterMissing')), 404
+        chapter_context = chapter.get('confirmed_narrative_state') or chapter.get('narrative_state_update')
 
         agent = ChiefEditorAgent(
             graph_id=graph_id,
             project_id=project_id,
-            chapter_request={},
+            chapter_request={'chapter_number': chapter['chapter_number'] + 1},
         )
 
         if chapter_context:
             agent.narrative_state = chapter_context
 
-        result = agent.chat(
-            message=message,
-            chat_history=chat_history,
-            agent_type=agent_type,
-        )
+        with track(project_id, chapter_id, 'chat'):
+            result = agent.chat(
+                message=message,
+                chat_history=chat_history,
+                agent_type=agent_type,
+            )
 
         return jsonify({
             "success": True,
@@ -688,6 +690,11 @@ def simulate_branch():
         if not project:
             return jsonify({"success": False, "error": f"小说项目 {project_id} 不存在"}), 404
 
+        chapter_id = data.get('chapter_id')
+        chapter = chapter_repo.get(chapter_id) if chapter_id else None
+        if chapter_id and (not chapter or chapter.get('project_id') != project_id):
+            return jsonify(success=False, error=t('novel.recovery.chapterMissing')), 404
+
         simulation_request = {
             "question": data.get("question", ""),
             "current_state": data.get("current_state", {}),
@@ -719,13 +726,14 @@ def simulate_branch():
                 agent = ChiefEditorAgent(
                     graph_id=project.get('graph_id', ''),
                     project_id=project_id,
-                    chapter_request={},
+                    chapter_request={'chapter_number': chapter['chapter_number'] + 1} if chapter else {},
                 )
 
                 if simulation_request.get('current_state'):
                     agent.narrative_state = simulation_request.get('current_state')
 
-                result = agent.simulate_branch(simulation_request=simulation_request)
+                with track(project_id, chapter_id, 'branch'):
+                    result = agent.simulate_branch(simulation_request=simulation_request)
 
                 task_manager.complete_task(
                     task_id,

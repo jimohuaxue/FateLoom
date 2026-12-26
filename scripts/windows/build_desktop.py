@@ -11,7 +11,7 @@ import tomllib
 import urllib.request
 import zipfile
 from stage_web import stage
-from release_assets import desktop_version
+from release_assets import check_paths, desktop_version
 
 ROOT = Path(__file__).resolve().parents[2]
 NPM = shutil.which('npm') or 'npm'
@@ -134,10 +134,8 @@ def build(dest, iscc, edition):
     stage(ROOT,output)
     for folder in [output,output/'resources/engine']:
         (folder/'使用说明.txt').write_text((ROOT/'desktop/使用说明.txt').read_text(encoding='utf-8'),encoding='utf-8-sig',newline='\r\n')
-    for f in output.rglob('*'):
-        if f.name in ('.env','.git','.netrc','hosts.yml') or f.suffix in ('.log','.pyc'):
-            raise RuntimeError(f'Unexpected build input: {f}')
     run(sys.executable,ROOT/'scripts/windows/test_window.py',output/'resources/engine')
+    check_paths(f.relative_to(output).as_posix() for f in output.rglob('*'))
     label = 'Writing' if edition == 'writing' else 'Full'
     shutil.make_archive(str(dest / f'FateLoom-{version}-{label}-Windows-x64-Portable'), 'zip', dest, 'FateLoom')
     download(

@@ -82,7 +82,7 @@ def create_app(config_class=Config):
     def log_request():
         logger = get_logger('fateloom.request')
         logger.debug(f"请求: {request.method} {request.path}")
-        if request.content_type and 'json' in request.content_type:
+        if request.blueprint != 'settings' and request.content_type and 'json' in request.content_type:
             payload = request.get_json(silent=True)
             logger.debug(f"请求体: {_redact_sensitive(deepcopy(payload))}")
     

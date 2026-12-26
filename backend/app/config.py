@@ -1,11 +1,13 @@
 """
 配置管理
-统一从项目根目录的 .env 文件加载配置
+从部署环境、数据目录和本机凭据加载配置
 """
 
 import os
 import sys
 from dotenv import load_dotenv
+
+from .model_credentials import ModelCredentials
 
 BACKEND_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 PROJECT_ROOT = os.path.abspath(os.path.join(BACKEND_ROOT, '..'))
@@ -24,6 +26,7 @@ def _default_data_dir() -> str:
 
 
 DATA_DIR = os.path.abspath(_default_data_dir())
+_desktop = os.environ.pop('FATELOOM_WINDOW_SERVER', '') == '1'
 
 # 加载项目根目录的 .env 文件
 # 路径: 项目根目录 .env (相对于 backend/app/config.py)
@@ -35,15 +38,18 @@ data_dir_env = os.path.join(DATA_DIR, '.env')
 _storage_env = {key: os.environ[key] for key in (
     'FATELOOM_STORAGE', 'FATELOOM_DATABASE_URL', 'FATELOOM_TARGET_DATABASE_URL',
     'FATELOOM_UPLOAD_FOLDER', 'TIMELINE_DATABASE_URL', 'LOCAL_GRAPH_DIR',
+    'LLM_API_KEY_FILE', 'LLM_BOOST_API_KEY_FILE',
 ) if key in os.environ}
 if os.path.exists(data_dir_env):
-    load_dotenv(data_dir_env, override=True)
+    load_dotenv(data_dir_env, override=True, encoding='utf-8-sig')
 elif os.path.exists(project_root_env):
-    load_dotenv(project_root_env, override=True)
+    load_dotenv(project_root_env, override=True, encoding='utf-8-sig')
 else:
     # 如果根目录没有 .env，尝试加载环境变量（用于生产环境）
     load_dotenv(override=True)
 os.environ.update(_storage_env)
+os.environ.pop('FATELOOM_WINDOW_SERVER', None)
+credentials = ModelCredentials(DATA_DIR, desktop=_desktop)
 
 
 def _env_int(name: str, default: int, minimum=None, maximum=None) -> int:
@@ -103,6 +109,7 @@ class Config:
 
     # LLM配置（统一使用OpenAI格式）
     LLM_API_KEY = os.environ.get('LLM_API_KEY')
+    LLM_BOOST_API_KEY = os.environ.get('LLM_BOOST_API_KEY')
     LLM_BASE_URL = os.environ.get('LLM_BASE_URL', 'https://api.openai.com/v1')
     LLM_MODEL_NAME = os.environ.get('LLM_MODEL_NAME', 'gpt-4o-mini')
     LLM_TIMEOUT_SECONDS = _env_float('LLM_TIMEOUT_SECONDS', 1800.0, minimum=1.0, maximum=3600.0)

@@ -26,6 +26,7 @@ def serve():
     for directory in [data, data / 'uploads', data / 'logs']:
         directory.mkdir(parents=True, exist_ok=True)
     os.environ.update(FATELOOM_DATA_DIR=str(data), FATELOOM_LOG_DIR=str(data / 'logs'),
+                      FATELOOM_WINDOW_SERVER='1',
                       FATELOOM_UPLOAD_FOLDER=str(data / 'uploads'),
                       FATELOOM_FRONTEND_DIST=str(root.parent / 'frontend' / 'dist'),
                       FATELOOM_LOCALES_DIR=str(root.parent / 'locales'),

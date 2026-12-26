@@ -66,6 +66,7 @@
             </div>
           </div>
 
+          <ChapterUsage :project-id="currentProjectId" :chapter-id="currentChapterId" :revision="usageRevision" />
           <div class="target-selector">
             <button class="target-tab" :class="{ active: activeTarget === 'chief_editor' }" @click="selectTarget('chief_editor')">
               {{ $t('novel.step5.chatWithChiefEditor') }}
@@ -235,6 +236,7 @@ import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import GraphPanel from '../components/GraphPanel.vue'
+import ChapterUsage from '../components/ChapterUsage.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import { chatWithChapterAgent, simulateBranch, getNovelProject, getChapter, getGraphData } from '../api/novel'
 import { getTaskStatus } from '../api/graph'
@@ -245,6 +247,7 @@ const { t } = useI18n()
 
 const currentProjectId = ref(route.params.projectId)
 const currentChapterId = ref(route.params.chapterId)
+const usageRevision = ref(0)
 
 const viewMode = ref('workbench')
 const loadingProject = ref(false)
@@ -450,6 +453,7 @@ const sendMessage = async () => {
     appendMessage('assistant', 'System', error?.message || t('common.unknownError'))
   } finally {
     isThinking.value = false
+    usageRevision.value++
     await scrollMessages()
   }
 }
@@ -468,6 +472,7 @@ const runBranchSimulation = async () => {
   try {
     const res = await simulateBranch({
       project_id: currentProjectId.value,
+      chapter_id: currentChapterId.value,
       question: branchScenario.value.trim(),
       current_state: chapterData.value?.confirmed_narrative_state || chapterData.value?.narrative_state_update || projectData.value?.narrative_state || {},
       simulation_rounds: 3,
@@ -488,10 +493,12 @@ const runBranchSimulation = async () => {
 
         const task = taskRes.data
         if (task.status === 'completed') {
+          usageRevision.value++
           branchResult.value = task.result || task.data || {}
           branchLoading.value = false
           clearBranchPolling()
         } else if (task.status === 'failed') {
+          usageRevision.value++
           branchResult.value = { error: task.error || task.message || t('common.unknownError') }
           branchLoading.value = false
           clearBranchPolling()
@@ -702,6 +709,8 @@ onUnmounted(() => {
 
 .interaction-panel {
   height: 100%;
+  box-sizing: border-box;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   padding: 18px;
@@ -849,7 +858,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  min-height: 0;
+  min-height: 150px;
 }
 
 .chat-empty {

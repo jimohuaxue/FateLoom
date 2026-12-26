@@ -44,7 +44,7 @@ def classify(key):
         if tail.startswith('drafts/') and tail.endswith('.md'):
             return 'section'
         return {'chapter.json': 'chapter', 'full_chapter.md': 'markdown',
-                'recovery-draft.json': 'draft'}.get(tail)
+                'recovery-draft.json': 'draft', 'usage.json': 'usage'}.get(tail)
     return None
 
 

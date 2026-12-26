@@ -132,6 +132,7 @@
               </div>
             </div>
 
+            <ChapterUsage :project-id="currentProjectId" />
             <div class="primary-actions">
               <button 
                 class="btn-primary" 
@@ -201,6 +202,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import GraphPanel from '../components/GraphPanel.vue'
+import ChapterUsage from '../components/ChapterUsage.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import { getNovelProject, getGraphData, listChapters, getNextChapterRecommendation } from '../api/novel'
 import { generateChapter, getChapter, checkProjectChapterConsistency, getManuscript } from '../api/novel'

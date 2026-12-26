@@ -525,6 +525,19 @@ def test_roundtrip_between_desktop_and_server(library, tmp_path, monkeypatch):
     payload = {'draft_text': '暮色渡江', 'narrative_state_update': {'timeline': [{'event': '归乡'}]}}
     assert client.put(route, json=payload).status_code == 200
     assert client.post(route + '/confirm-state', json={}).status_code == 200
+    from app import chapter_usage as usage
+    from app.services.continuity import context_for_chapter
+    from types import SimpleNamespace
+    project = '/api/novel/project/' + pid
+    policy = {'budget':'0.001','stages':{'planning': {'input':'1','output':'5'}}}
+    assert client.put(project + '/pricing', json=policy).status_code == 200
+    with usage.track(pid, cid, 'generate'), usage.stage('planning'):
+        with usage.measure({'model':'offline'}, False) as observe:
+            observe(SimpleNamespace(usage={'prompt_tokens':10, 'completion_tokens':20}))
+    event = {'chapter_id':cid, 'source_revision':C.get_chapter(cid)['updated_at'], 'version':0,
+             'kind':'event','quote':'暮色渡江','character':'江秋','topic':'返乡','value':'渡江回家'}
+    assert client.post(project + '/continuity', json=event).status_code == 200
+    assert '渡江回家' in context_for_chapter(pid, 2)
     book = tmp_path / 'book.zip'
     backup(root, book)
     target = tmp_path / 'server'
@@ -555,7 +568,12 @@ def test_roundtrip_between_desktop_and_server(library, tmp_path, monkeypatch):
         assert next(desktop.rglob('files/*.txt')).read_bytes() == '故乡的海岸'.encode()
         monkeypatch.setattr(P, 'NOVEL_PROJECTS_DIR', str(desktop / 'novel_projects'))
         monkeypatch.setattr(C, 'CHAPTERS_DIR', str(desktop / 'novel_chapters'))
+        assert '渡江回家' in context_for_chapter(pid, 2)
+        assert client.get(route + '/usage').get_json()['data']['totals'] == {'CNY':'0.00011'}
+        assert client.get(project + '/pricing').get_json()['data']['budget'] == '0.001'
         assert client.post(route + '/rollback-state', json={}).status_code == 200
+        assert '渡江回家' not in context_for_chapter(pid, 2)
+        assert client.get(route + '/usage').get_json()['data']['calls'] == 1
         assert C.get_chapter(cid)['draft_text'] == '暮色渡江'
     finally:
         with admin.cursor() as cur:
@@ -596,6 +614,29 @@ def test_regeneration_cannot_supersede_a_newer_saved_revision(library, monkeypat
         assert C.list_chapter_versions(chapter['chapter_id']) == versions
     assert client.post(base + '/regenerate', json={'base_updated_at': current['updated_at']}).status_code == 200
     assert len(pending) == 1
+
+
+def test_chapter_usage_survives_reopen_and_is_removed_with_chapter(library):
+    from app import chapter_usage as usage, writing_store as store
+    db, root, client = library
+    pid = P.create_project('渡口')['project_id']
+    chapter = C.create_chapter(pid, 1)
+    cid = chapter['chapter_id']
+    endpoint = '/api/novel/chapter/' + cid
+    policy = {'budget':'0.001', 'stages': {'chat': {'input':'2', 'output':'3'}}}
+    assert client.put(f'/api/novel/project/{pid}/pricing', json=policy).status_code == 200
+    with usage.track(pid,cid,'chat'), usage.stage('chat'):
+        with usage.measure({'model':'test'}, False) as observe:
+            from types import SimpleNamespace
+            observe(SimpleNamespace(usage={'prompt_tokens':200, 'completion_tokens':250}))
+    assert not usage.ledger_path(cid).exists()
+    db = store.configure(root, db.engine, db.dsn)
+    summary = client.get(endpoint + '/usage').get_json()['data']
+    assert summary['totals'] == {'CNY':'0.00115'} and summary['over_budget']
+    assert C.get_chapter(cid)['updated_at'] == chapter['updated_at']
+    assert client.delete(endpoint).status_code == 200
+    assert client.get(endpoint + '/usage').status_code == 404
+    assert db.get(f'novel_chapters/{cid}/usage.json') is None
 
 
 def test_process_dies_inside_four_writing_tasks(library, tmp_path):

@@ -1,5 +1,11 @@
 # FateLoom / 织命录 API 概览
 
+## 0.1.1 候选版的写作接口
+
+- `GET /api/settings` 返回各密钥的来源和只读状态。桌面版通过 `POST /api/settings/credentials/copy` 和 `POST /api/settings/credentials/cleanup` 分步[迁移旧密钥](MODEL_KEYS.md)。后者必须单独传入 `confirm: true`。这两步都无需在请求中发送密钥本身。
+- [模型选择与费用](CHAPTER-USAGE.md)支持 `GET`、`PUT /api/novel/project/<project_id>/pricing`，以及 `GET /api/novel/chapter/<chapter_id>/usage`。调用 `/api/novel/simulate` 时传入 `chapter_id` 才能计入章节。指定的章节须属于当前项目。
+- [角色记忆和伏笔](CONTINUITY.md)使用 `/api/novel/project/<project_id>/continuity`。写入须携带列表版本，新增或编辑还要核对已保存章节的修订时间和原文。冲突处理独立于正文与叙事写回。
+
 Backend 默认地址：`http://localhost:5003`
 
 > 本文档记录当前 Flask route 实际暴露的接口。接口统一返回 JSON，常见结构为：

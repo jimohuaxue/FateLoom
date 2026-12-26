@@ -28,7 +28,7 @@ jobs:
   build:
     name: Windows x64 / ${{ matrix.edition }}
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
@@ -80,30 +80,36 @@ jobs:
           $ErrorActionPreference = 'Stop'
           uv lock --check --directory backend
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python scripts/windows/build_desktop.py C:\FLBuild --edition $env:EDITION --iscc "$env:RUNNER_TEMP\InnoSetup\ISCC.exe"
+          python scripts/windows/build_desktop.py "$env:RUNNER_TEMP\fl" --edition $env:EDITION --iscc "$env:RUNNER_TEMP\InnoSetup\ISCC.exe"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Test a fresh installation and prepare downloads
         shell: pwsh
+        env:
+          FL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           $ErrorActionPreference = 'Stop'
+          if ($env:FL_RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Fresh installs require a GitHub-hosted runner' }
           $out = Join-Path $env:RUNNER_TEMP 'downloads'
-          $target = 'C:\FL Test'
+          $target = Join-Path $env:RUNNER_TEMP '全新 安装'
+          if (Test-Path -LiteralPath $target) { throw 'Installation directory already exists' }
           New-Item -ItemType Directory -Path $out | Out-Null
           $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
           $label = if ($env:EDITION -eq 'writing') { 'Writing' } else { 'Full' }
           $base = "FateLoom-$version-$label-Windows-x64"
-          $setup = Get-Item "C:\FLBuild\$base-Setup.exe"
-          $portable = Get-Item "C:\FLBuild\$base-Portable.zip"
+          $setup = Get-Item "$env:RUNNER_TEMP\fl\$base-Setup.exe"
+          $portable = Get-Item "$env:RUNNER_TEMP\fl\$base-Portable.zip"
           $process = Start-Process $setup.FullName -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=`"$target`"") -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Installer exited with $($process.ExitCode)" }
           $engine = "$target\resources\engine"
           if (!(Test-Path "$target\FateLoom.exe") -or !(Test-Path "$engine\runtime\python.exe")) { throw 'Incomplete installation' }
+          python scripts/windows/check_credentials.py $engine
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "$engine\runtime\python.exe" -I -B -X utf8 -c "import fitz,sqlite3; print('PDF and SQLite',fitz.VersionBind,sqlite3.sqlite_version)"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python scripts/windows/test_window.py $engine
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python scripts/windows/test_workspace.py $target C:\FLUiTest
+          python scripts/windows/test_workspace.py $target "$env:RUNNER_TEMP\窗口 测试"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m zipfile -t $portable.FullName
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -127,10 +133,43 @@ jobs:
           retention-days: 14
           overwrite: true
 
+  upgrade:
+    name: Windows x64 upgrade and uninstall / ${{ matrix.edition }}
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: ${{ fromJSON(inputs.edition == 'writing' && '["writing"]' || inputs.edition == 'full' && '["full"]' || '["writing","full"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: FateLoom-${{ matrix.edition }}-Windows-x64
+          path: ${{ runner.temp }}/candidate
+          digest-mismatch: error
+      - name: Upgrade v0.1.0, uninstall and reopen the same library from the ZIP
+        shell: pwsh
+        env:
+          EDITION: ${{ matrix.edition }}
+          FL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          PYTHONUTF8: '1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/windows/test_upgrade.py $env:EDITION "$env:RUNNER_TEMP\candidate"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
   prepare:
     name: Verify both Electron downloads
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [verify, build]
+    needs: [verify, build, upgrade]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

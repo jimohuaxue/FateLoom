@@ -31,6 +31,24 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
+def check_paths(paths, *, source=False):
+    """Run on staging, and again on both archives before publication."""
+    probes = {'workspace_check.js', 'interruption_fixture.py', 'interruption_check.js',
+              'check_credentials.py', 'test_upgrade.py', 'test_workspace.py'}
+    for path in paths:
+        parts = path.replace('\\', '/').lower().rstrip('/').split('/')
+        name = parts[-1]
+        if source and parts[1:] in (['.env.example'], ['.env.docker.example']):
+            continue
+        # openai/resources/uploads is an SDK module in both Windows runtimes.
+        profile = ('uploads' in parts or 'logs' in parts) and 'site-packages' not in parts
+        if ((not source and name in probes) or name in {'.netrc', 'hosts.yml', 'llm_api_key', 'llm_boost_api_key'}
+                or name.startswith(('.env', 'fateloom.sqlite3', '.library-v1.sqlite3'))
+                or name.endswith(('.log', '.pyc')) or '.log.' in name
+                or profile or '.git' in parts):
+            raise ValueError('Test data or private files in download')
+
+
 def collect(tag, sha, base, dest):
     version = version_for_tag(tag)
     source = f'FateLoom-{version}-Source.zip'
@@ -60,11 +78,9 @@ def collect(tag, sha, base, dest):
                 raise ValueError('Packaged application version mismatch')
             if ('FateLoom/resources/engine/runtime/Lib/site-packages/oasis/__init__.py' in paths) != (label == 'Full'):
                 raise ValueError('Wrong edition')
-            forbidden = ('/.env', '/workspace_check.js', '/interruption_fixture.py',
-                         '/interruption_check.js', '/fateloom.sqlite3')
-            if any(name.lower().endswith(forbidden) for name in paths):
-                raise ValueError('Test data or private files in download')
+            check_paths(paths)
         with ZipFile(folder / source) as archive:
+            check_paths(archive.namelist(), source=True)
             if archive.comment != sha.encode('ascii') or 'FateLoom/LICENSE' not in archive.namelist() or archive.testzip():
                 raise ValueError('Unexpected source revision')
         # Git archive compression and timestamps can differ between Windows runners.

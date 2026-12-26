@@ -36,6 +36,24 @@
             </div>
             <p class="settings-section-desc">{{ $t('settings.llmDesc') }}</p>
 
+            <section v-if="credentials" class="key-storage" aria-live="polite">
+              <h4>{{ $t('settings.credentialStorage') }}</h4>
+              <p>{{ $t(credentials.desktop ? 'settings.credentialDesktop' : 'settings.credentialServer') }}</p>
+              <div v-for="slot in credentialSlots" :key="slot.key" class="key-source">
+                <strong>{{ $t(slot.label) }}</strong>
+                <span :class="{ 'key-warning': slot.source.endsWith('_error') }">
+                  {{ $t(`settings.credentialSources.${slot.source}`) }}
+                </span>
+                <template v-if="slot.legacy && slot.legacy !== 'none' && !slot.read_only">
+                  <p class="key-warning">{{ $t(`settings.credentialLegacy.${slot.legacy}`) }}</p>
+                  <button v-if="slot.legacy === 'copy'" class="fetch-btn" :disabled="settingsSaving || !!form[slot.key]"
+                          @click="changeCredential(slot.key, false)">{{ $t('settings.copyCredential') }}</button>
+                  <button v-else-if="slot.legacy === 'verified'" class="fetch-btn" :disabled="settingsSaving || !!form[slot.key]"
+                          @click="confirmCleanup(slot)">{{ $t('settings.cleanupCredential') }}</button>
+                </template>
+              </div>
+            </section>
+
             <div class="settings-field">
               <label class="settings-label">{{ $t('settings.llmApiKey') }}</label>
               <div class="settings-current" :class="{ 'not-set': !currentSettings.has_llm_key }">
@@ -48,9 +66,12 @@
               </div>
               <input
                 v-model="form.llm_api_key"
+                autocomplete="new-password"
+                :disabled="settingsSaving || !credentials || credentials.llm_api_key.read_only"
+                :aria-label="$t('settings.llmApiKey')"
                 type="password"
                 class="settings-input"
-                :placeholder="$t('settings.llmApiKeyPlaceholder')"
+                :placeholder="keyPlaceholder('llm_api_key', 'settings.llmApiKeyPlaceholder')"
               />
             </div>
 
@@ -216,7 +237,10 @@
             </div>
             <div class="settings-field">
               <label class="settings-label">{{ $t('settings.boostApiKey') }}</label>
-              <input v-model="form.llm_boost_api_key" type="password" class="settings-input" :placeholder="$t('settings.boostApiKeyPlaceholder')" />
+              <input v-model="form.llm_boost_api_key" type="password" class="settings-input" autocomplete="new-password"
+                     :disabled="settingsSaving || !credentials || credentials.llm_boost_api_key.read_only"
+                     :aria-label="$t('settings.boostApiKey')"
+                     :placeholder="keyPlaceholder('llm_boost_api_key', 'settings.boostApiKeyPlaceholder')" />
             </div>
             <div class="settings-grid two">
               <div class="settings-field">
@@ -302,8 +326,8 @@
         </div>
 
         <div class="drawer-footer">
-          <div v-if="settingsMsg" class="settings-msg" :class="settingsMsgType">{{ settingsMsg }}</div>
-          <button class="save-btn" @click="handleSaveSettings" :disabled="settingsSaving">
+          <div v-if="settingsMsg" class="settings-msg" role="status" :class="settingsMsgType">{{ settingsMsg }}</div>
+          <button class="save-btn" @click="handleSaveSettings" :disabled="settingsSaving || !credentials">
             <span>{{ settingsSaving ? $t('settings.saving') : $t('settings.save') }}</span>
             <span class="btn-arrow">→</span>
           </button>
@@ -698,7 +722,7 @@ import { useI18n } from 'vue-i18n'
 import HistoryDatabase from '../components/HistoryDatabase.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import ConfirmModal from '../components/ConfirmModal.vue'
-import { getSettings, saveSettings, fetchModels } from '../api/settings'
+import { getSettings, saveSettings, fetchModels, copyCredential, cleanupCredential } from '../api/settings'
 import { getCapabilities, getSystemStatus } from '../api/system'
 import { deleteNovelProject, listNovelProjects } from '../api/novel'
 
@@ -759,6 +783,16 @@ const storageLabel = computed(() => {
   return t(engine === 'disabled' ? 'home.localFiles' : 'home.statusDatabase')
 })
 const form = ref(defaultSettingsForm())
+const credentials = computed(() => currentSettings.value.credentials)
+const credentialSlots = computed(() => [
+  { key: 'llm_api_key', label: 'settings.credentialMain' },
+  { key: 'llm_boost_api_key', label: 'settings.credentialBoost' },
+].map(slot => ({ ...slot, ...credentials.value?.[slot.key] })))
+
+const keyPlaceholder = (key, fallback) => {
+  const status = credentials.value?.[key]
+  return status?.read_only ? t(`settings.credentialSources.${status.source}`) : t(fallback)
+}
 
 // Models fetch state
 const modelsList = ref([])
@@ -815,6 +849,18 @@ onMounted(() => {
   loadSystemStatus()
 })
 
+const refreshSettings = async (resetForm = false) => {
+  const { data } = await getSettings()
+  currentSettings.value = data
+  if (resetForm) {
+    const next = defaultSettingsForm()
+    for (const key of Object.keys(next)) {
+      if (!key.endsWith('_api_key') && key in data) next[key] = data[key]
+    }
+    form.value = next
+  }
+}
+
 const openSettings = async () => {
   settingsOpen.value = true
   settingsMsg.value = ''
@@ -822,15 +868,9 @@ const openSettings = async () => {
   modelsSearch.value = ''
   modelsFetchError.value = ''
   form.value = defaultSettingsForm()
+  currentSettings.value = {}
   try {
-    const res = await getSettings()
-    currentSettings.value = { ...currentSettings.value, ...res.data }
-    form.value = {
-      ...defaultSettingsForm(),
-      ...res.data,
-      llm_api_key: '',
-      llm_boost_api_key: '',
-    }
+    await refreshSettings(true)
   } catch {
     settingsMsg.value = t('settings.loadError')
     settingsMsgType.value = 'error'
@@ -855,7 +895,37 @@ const handleFetchModels = async () => {
 }
 
 const closeSettings = () => {
+  form.value.llm_api_key = ''
+  form.value.llm_boost_api_key = ''
   settingsOpen.value = false
+}
+
+const changeCredential = async (key, cleanup) => {
+  if (settingsSaving.value || form.value[key]) return
+  settingsSaving.value = true
+  settingsMsg.value = ''
+  try {
+    const result = await (cleanup ? cleanupCredential(key) : copyCredential(key))
+    currentSettings.value.credentials = result.data
+    settingsMsg.value = t(cleanup ? 'settings.credentialCleaned' : 'settings.credentialCopied')
+    settingsMsgType.value = 'success'
+  } catch (error) {
+    settingsMsg.value = error.message || t('settings.saveError')
+    settingsMsgType.value = 'error'
+    await refreshSettings().catch(() => { currentSettings.value = {} })
+  } finally {
+    settingsSaving.value = false
+  }
+}
+
+const confirmCleanup = (slot) => {
+  confirmDialog.value = {
+    open: true,
+    title: t('settings.cleanupCredential'),
+    message: t('settings.confirmCredentialCleanup', { model: t(slot.label) }),
+    confirmText: t('settings.cleanupCredential'),
+    onConfirm: () => changeCredential(slot.key, true),
+  }
 }
 
 const handleSaveSettings = async () => {
@@ -863,20 +933,18 @@ const handleSaveSettings = async () => {
   settingsMsg.value = ''
   try {
     await saveSettings(form.value)
+    form.value.llm_api_key = ''
+    form.value.llm_boost_api_key = ''
     settingsMsg.value = t('settings.saveSuccess')
     settingsMsgType.value = 'success'
-    const res = await getSettings()
-    currentSettings.value = { ...currentSettings.value, ...res.data }
-    form.value = {
-      ...defaultSettingsForm(),
-      ...res.data,
-      llm_api_key: '',
-      llm_boost_api_key: '',
-    }
+    await refreshSettings(true)
     loadSystemStatus()
   } catch (e) {
-    settingsMsg.value = e?.response?.data?.error || e?.message || t('settings.saveError')
+    settingsMsg.value = e?.message || t('settings.saveError')
     settingsMsgType.value = 'error'
+    form.value.llm_api_key = ''
+    form.value.llm_boost_api_key = ''
+    await refreshSettings().catch(() => { currentSettings.value = {} })
   } finally {
     settingsSaving.value = false
   }
@@ -1411,7 +1479,7 @@ const handleSubmit = () => {
   background: rgba(255, 255, 255, 0.9);
   -webkit-backdrop-filter: blur(2px);
   backdrop-filter: blur(2px);
-  z-index: 3000;
+  z-index: 2998;
 }
 
 /* Drawer */
@@ -1422,7 +1490,7 @@ const handleSubmit = () => {
   width: 420px;
   height: 100vh;
   background: var(--white);
-  z-index: 3001;
+  z-index: 2999; /* Keep the teleported confirmation above the drawer. */
   display: flex;
   flex-direction: column;
   border-left: 1px solid #DDD;
@@ -1532,6 +1600,23 @@ const handleSubmit = () => {
   letter-spacing: 0.05em;
   margin-bottom: 6px;
 }
+
+.key-storage {
+  padding: 14px;
+  margin-bottom: 20px;
+  background: #f7f8f9;
+  border: 1px solid #e5e7eb;
+  color: #43484f;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.key-storage h4, .key-storage p { margin: 0 0 6px; }
+.key-source { border-top: 1px solid #e5e7eb; margin-top: 10px; padding-top: 9px; }
+.key-source strong { margin-right: 10px; color: #212529; }
+.key-source p { margin-top: 5px; }
+.key-warning { color: #914800; }
+.key-source .fetch-btn { white-space: normal; line-height: 1.4; }
+.settings-input:disabled { background: #f4f4f4; color: #666; cursor: not-allowed; }
 
 .settings-current {
   display: flex;

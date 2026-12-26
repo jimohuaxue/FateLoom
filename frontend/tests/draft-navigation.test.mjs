@@ -31,7 +31,7 @@ async function mountEditor(t, adapter) {
   let editor
   const page = { setup() { editor = review.setup({}, { expose: noop }); return () => null } }
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    {path: '/:projectId/:chapterId', component: page}, {path: '/', component: {render: () => null}},
+    {path: '/:projectId/:chapterId', name:'NovelReview', component: page}, {path: '/', component: {render: () => null}},
   ] })
   await router.push('/book/one')
   const app = renderer.createApp({render: () => h(RouterView)})
@@ -499,4 +499,45 @@ test('a late restore cannot reload a different chapter over fresh edits', async 
   await pending
   assert.equal(editor.editableDraftText.value, '新正文')
   assert.equal(editor.dirty.value, true)
+})
+
+test('jumping to evidence selects only the exact source quote in the correct chapter', async t => {
+  const {editor,router} = await mountEditor(t, async config => {
+    assert.equal(config.method, 'get')
+    const data = config.url.endsWith('/draft') ? null : {draft_text:'渡口来信，钟上少了一根针。'}
+    return {data:{success:true, data}}
+  })
+  const selected = []
+  const input = {value:editor.editableDraftText.value,focus(){},scrollIntoView(){},
+    setSelectionRange(a,b){ selected.push(this.value.slice(a,b)) }}
+  editor.manuscriptInput.value = input
+  await editor.jumpToSource({chapterId:'one',quote:'钟上少了一根针'})
+  assert.deepEqual(selected,['钟上少了一根针'])
+  await editor.jumpToSource({chapterId:'one',quote:'段落已删'})
+  assert.ok(editor.sourceWarning.value)
+  assert.equal(router.currentRoute.value.path, '/book/one')
+  assert.deepEqual(selected,['钟上少了一根针'])
+  await editor.jumpToSource({chapterId:'two',quote:'渡口来信'})
+  assert.equal(router.currentRoute.value.path, '/book/two')
+  assert.deepEqual(selected,['钟上少了一根针','渡口来信'])
+  assert.equal(editor.sourceWarning.value,'')
+})
+
+test('unfinished continuity forms survive cancelled chapter navigation and prevent replacement', async t => {
+  const {editor,router} = await mountEditor(t, async config => {
+    assert.equal(config.method, 'get')
+    const data = config.url.endsWith('/draft') ? null : {updated_at:'saved', draft_text:'渡口来信'}
+    return {data:{success:true, data}}
+  })
+  editor.continuityPanel.value = {editingFact:true}
+  window.confirm = () => false
+  const close = new Event('beforeunload',{cancelable:true})
+  window.dispatchEvent(close)
+  assert.ok(close.defaultPrevented)
+  await router.push('/book/two')
+  assert.equal(router.currentRoute.value.path,'/book/one')
+  assert.ok(editor.replacementBlocked.value)
+  window.confirm = () => true
+  await router.push('/book/two')
+  assert.equal(router.currentRoute.value.path,'/book/two')
 })

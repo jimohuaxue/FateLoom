@@ -83,11 +83,11 @@ def _llm_status():
             "label": "connected",
             "message": "LLM API connected",
         }
-    except Exception as exc:
+    except Exception:
         return {
             "connected": False,
             "label": "disconnected",
-            "message": str(exc),
+            "message": "Model connection failed",
         }
 
 

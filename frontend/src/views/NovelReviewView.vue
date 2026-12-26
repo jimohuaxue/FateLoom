@@ -101,7 +101,8 @@
                 <span>{{ t('novel.recovery.wordCount', { n: Array.from(editableDraftText).length }) }}</span>
                 <span class="draft-status" :class="{ warning: draftError }">{{ draftError || draftStatus }}</span>
               </div>
-              <textarea v-model="editableDraftText" :disabled="editorLocked" @input="onEdit" class="draft-editor"></textarea>
+              <textarea ref="manuscriptInput" v-model="editableDraftText" :disabled="editorLocked" @input="onEdit" class="draft-editor"></textarea>
+              <p v-if="sourceWarning" role="status" class="diff-error">{{ sourceWarning }}</p>
               <div class="review-actions inline-actions">
                 <button class="btn-secondary save-manuscript" @click="saveChapterEdits" :disabled="editorLocked || !dirty">{{ savingChapter ? '...' : t('novel.recovery.save') }}</button>
                 <button class="danger-btn" @click="regenerateCurrentChapter" :disabled="replacementBlocked">
@@ -128,6 +129,9 @@
 
             <div class="review-divider"></div>
 
+            <ChapterUsage :project-id="currentProjectId" :chapter-id="currentChapterId" :revision="chapterData.updated_at" />
+            <ContinuityPanel ref="continuityPanel" :project-id="currentProjectId" :chapter-id="currentChapterId"
+                             :revision="chapterData.updated_at" :disabled="editorLocked" @jump="jumpToSource" />
             <!-- Chapter Draft Version History -->
             <div class="review-section version-section">
               <div class="history-header">
@@ -408,12 +412,14 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import GraphPanel from '../components/GraphPanel.vue'
 import LanguageSwitcher from '../components/LanguageSwitcher.vue'
 import ConfirmModal from '../components/ConfirmModal.vue'
+import ChapterUsage from '../components/ChapterUsage.vue'
+import ContinuityPanel from '../components/ContinuityPanel.vue'
 import {
   getNovelProject,
   getChapter,
@@ -440,6 +446,29 @@ const currentProjectId = ref(route.params.projectId)
 const currentChapterId = ref(route.params.chapterId)
 const projectData = ref(null)
 const chapterData = ref(null)
+const manuscriptInput = ref(null)
+const continuityPanel = ref(null)
+const sourceWarning = ref('')
+
+async function jumpToSource({chapterId, quote}) {
+  if (!chapterId || !quote) return
+  if (chapterId !== currentChapterId.value) {
+    const cancelled = await router.push({name:'NovelReview', params:{projectId:currentProjectId.value, chapterId}})
+    if (cancelled) return
+  }
+  await nextTick()
+  if (chapterId !== currentChapterId.value) return
+  const input = manuscriptInput.value
+  const start = input?.value.indexOf(quote) ?? -1
+  if (start < 0 || input.disabled) {
+    sourceWarning.value = t('usage.jumpFailed')
+    return
+  }
+  sourceWarning.value = ''
+  input.focus({preventScroll:true})
+  input.setSelectionRange(start, start + quote.length)
+  input.scrollIntoView({block:'center'})
+}
 const agentLogs = ref([])
 const graphData = ref(null)
 const graphLoading = ref(false)
@@ -581,6 +610,7 @@ const toggleMaximize = (target) => {
 let loadEpoch = 0
 const loadData = async () => {
   const epoch = ++loadEpoch
+  sourceWarning.value = ''
   confirmDialog.value.open = false
   versionPreview.value = null
   restoringVersion.value = false
@@ -1098,6 +1128,7 @@ const pollRegenerationProgress = () => {
 }
 
 const confirmWriteBack = async () => {
+  if (mustSave.value || editorLocked.value) return
   confirming.value = true
   try {
     let normalizedNarrativeState = narrativeStateUpdate.value ? JSON.parse(JSON.stringify(narrativeStateUpdate.value)) : null
@@ -1133,8 +1164,9 @@ const draftError = ref('')
 const dirty = ref(false)
 const editorLocked = computed(() => Boolean(loading.value || refreshRequired.value || recovery.value || savingChapter.value || regeneratingChapter.value ||
   chapterData.value?.generation_task_id || confirming.value || restoringVersion.value || rollingBack.value))
-const mustSave = computed(() => Boolean(refreshRequired.value || dirty.value || recovery.value || savingChapter.value))
-const replacementBlocked = computed(() => editorLocked.value || dirty.value || narrativeDirty.value)
+const editingFact = computed(() => Boolean(continuityPanel.value?.editingFact))
+const mustSave = computed(() => Boolean(refreshRequired.value || dirty.value || recovery.value || savingChapter.value || editingFact.value))
+const replacementBlocked = computed(() => editorLocked.value || dirty.value || narrativeDirty.value || editingFact.value)
 let editRevision = 0
 let syncedRevision = 0
 let savedAt = null
@@ -1223,7 +1255,7 @@ async function saveChapterEdits() {
   } finally { savingChapter.value = false }
 }
 function guardClose(event) {
-  if (narrativeDirty.value || (editRevision !== syncedRevision && dirty.value)) {
+  if (editingFact.value || narrativeDirty.value || (editRevision !== syncedRevision && dirty.value)) {
     event.preventDefault()
     event.returnValue = true
   }
@@ -1239,6 +1271,7 @@ async function canLeaveEditor(switchingChapter) {
   if (dirty.value && !await flushDraft()) {
     if (switchingChapter || savingChapter.value || !window.confirm(t('novel.recovery.notSaved'))) return false
   }
+  if (editingFact.value && !window.confirm(t('usage.leaveFact'))) return false
   return !narrativeDirty.value || window.confirm(t('novel.step4.leaveNarrativeEdits'))
 }
 onBeforeRouteLeave(() => canLeaveEditor(false))

@@ -18,12 +18,14 @@ from typing import Dict, Any, List, Optional, Callable
 from datetime import datetime
 
 from ..config import Config
+from ..chapter_usage import stage
 from ..utils.llm_client import LLMClient
 from ..utils.logger import get_logger
 from ..utils.locale import get_language_instruction
 from ..models.chapter import ChapterManager, ChapterStatus
 from ..models.novel_project import NovelProjectManager, NarrativeState
 from ..services.zep_tools import ZepToolsService
+from . import continuity
 
 logger = get_logger('fateloom.chapter_agent')
 
@@ -75,6 +77,7 @@ class ChiefEditorAgent:
         self.author_preferences = self.project.get('author_preferences', {})
         self.previous_chapters = self._load_previous_chapters()
         self.story_progression = self._build_story_progression()
+        self.memory = continuity.context_for_chapter(project_id, self.chapter_request.get('chapter_number'))
 
         self.zep_tools = ZepToolsService()
 
@@ -239,6 +242,9 @@ class ChiefEditorAgent:
 ## 已写出的前序场景末尾（只用于承接，不要重复）
 {previous_scene_text[-1200:]}
 
+## 前文已确认事实（按角色区分）
+{self.memory}
+
 ## 连续创作硬约束
 {self._continuation_rules(chapter_number)}
 
@@ -340,6 +346,9 @@ class ChiefEditorAgent:
         except (TypeError, ValueError):
             current_number = None
 
+        # Rewriting an earlier chapter must not pull the ending from the live book state.
+        earlier_state = {}
+        has_later_state = False
         previous = []
         for chapter in chapters:
             try:
@@ -347,7 +356,11 @@ class ChiefEditorAgent:
             except (TypeError, ValueError):
                 number = 0
             if current_number is not None and number >= current_number:
+                has_later_state |= bool(chapter.get('narrative_state_confirmed') or chapter.get('draft_text'))
                 continue
+            if (chapter.get('narrative_state_confirmed') and chapter.get('confirmed_narrative_state')
+                    and chapter.get('narrative_state_writeback_status') != 'rolled_back'):
+                earlier_state = chapter['confirmed_narrative_state']
             if not chapter.get('draft_text') and not chapter.get('summary'):
                 continue
             previous.append({
@@ -363,6 +376,8 @@ class ChiefEditorAgent:
             })
 
         previous.sort(key=lambda item: item.get('chapter_number', 0))
+        if has_later_state:
+            self.narrative_state = earlier_state
         return previous[-limit:]
 
     def _build_story_progression(self) -> Dict[str, Any]:
@@ -402,9 +417,11 @@ class ChiefEditorAgent:
         }
 
     def _story_progression_text(self) -> str:
-        if not self.previous_chapters:
-            return "这是第一章：需要建立开篇、核心冲突和读者钩子。"
-        return json.dumps(self.story_progression, ensure_ascii=False, indent=2)
+        text = (json.dumps(self.story_progression, ensure_ascii=False, indent=2)
+                if self.previous_chapters else '这是第一章：需要建立开篇、核心冲突和读者钩子。')
+        if self.memory:
+            text += '\n作者已确认的前文事实。仅列出的角色知情，不得推定其他角色知情。\n' + self.memory
+        return text
 
     def _continuation_rules(self, chapter_number: int) -> str:
         if not self.previous_chapters:
@@ -658,6 +675,7 @@ class ChiefEditorAgent:
             logger.error(traceback.format_exc())
             raise
 
+    @stage('planning')
     def _plan_chapter(self, chapter_number: int, chapter_request: Dict) -> Dict[str, Any]:
         """章节规划：拆解本章任务"""
         request_str = json.dumps(chapter_request, ensure_ascii=False) if chapter_request else "无特定要求"
@@ -733,6 +751,7 @@ class ChiefEditorAgent:
 
         return response
 
+    @stage('simulation')
     def _simulate_characters(self, planning: Dict, chapter_request: Dict) -> List[Dict]:
         """角色互动推演：让角色Agent根据人物卡行动"""
         appearing_characters = chapter_request.get('appearing_characters', [])
@@ -800,6 +819,7 @@ class ChiefEditorAgent:
 
         return response if isinstance(response, list) else []
 
+    @stage('planning')
     def _push_conflict(self, planning: Dict, character_outputs: List[Dict],
                        chapter_request: Dict) -> Dict[str, Any]:
         """冲突推动：让冲突Agent注入张力和转折"""
@@ -970,13 +990,14 @@ class ChiefEditorAgent:
                     chapter_number,
                     exc,
                 )
-                return self._draft_chapter_chunked(
-                    chapter_number=chapter_number,
-                    planning=planning,
-                    character_outputs=character_outputs,
-                    conflict_result=conflict_result,
-                    chapter_request=chapter_request,
-                )
+                with stage('writing', retry=True):
+                    return self._draft_chapter_chunked(
+                        chapter_number=chapter_number,
+                        planning=planning,
+                        character_outputs=character_outputs,
+                        conflict_result=conflict_result,
+                        chapter_request=chapter_request,
+                    )
             if self._is_retryable_llm_timeout(exc) and not allow_chunked_fallback:
                 logger.warning(
                     "完整章节草案生成超时/连接失败；本章已启用 strict_full_chapter_generation，拒绝降级分场景: chapter=%s error=%s",
@@ -1222,6 +1243,7 @@ class ChiefEditorAgent:
         response.setdefault("changed_summary", "已按整章连续文本调整长度。")
         return response
 
+    @stage('review')
     def _check_character_arc(
         self,
         draft_result: Dict,
@@ -1296,6 +1318,7 @@ class ChiefEditorAgent:
             "summary": response.get("summary") or response.get("overall_assessment") or "人物弧光检查完成",
         }
 
+    @stage('review')
     def _evaluate_reader_experience(self, draft_result: Dict) -> Dict[str, Any]:
         """读者体验 Agent：评估钩子、张力、清晰度和阅读阻塞点。"""
         prompt = f"""你是读者体验 Agent。
@@ -1363,6 +1386,7 @@ class ChiefEditorAgent:
             "summary": response.get("summary") or response.get("overall_assessment") or "读者体验评估完成",
         }
 
+    @stage('review')
     def _learn_author_preferences(
         self,
         draft_result: Dict,
@@ -1436,6 +1460,7 @@ class ChiefEditorAgent:
             "summary": response.get("summary") or "作者偏好学习完成",
         }
 
+    @stage('review')
     def _check_worldview(self, draft_result: Dict) -> Dict[str, Any]:
         """世界观校验Agent"""
         prompt = f"""你是世界观校验Agent（设定警察）。
@@ -1477,6 +1502,7 @@ class ChiefEditorAgent:
 
         return response
 
+    @stage('review')
     def _check_foreshadowing(self, draft_result: Dict) -> Dict[str, Any]:
         """伏笔检查Agent"""
         existing_foreshadowing = self.narrative_state.get('foreshadowing', [])
@@ -1520,6 +1546,7 @@ class ChiefEditorAgent:
 
         return response
 
+    @stage('review')
     def _check_timeline(self, draft_result: Dict) -> Dict[str, Any]:
         """时间线检查Agent：检查事件顺序、移动、因果和同时发生事项。"""
         existing_timeline = self.narrative_state.get('timeline', [])
@@ -1567,6 +1594,7 @@ class ChiefEditorAgent:
 
         return response if isinstance(response, dict) else {"risk_level": "低", "passed": True, "timeline_risks": [], "suggestions": []}
 
+    @stage('review')
     def _check_knowledge_permissions(
         self,
         draft_result: Dict,
@@ -1589,6 +1617,9 @@ class ChiefEditorAgent:
 
 ## 角色知识权限
 {json.dumps(character_knowledge, ensure_ascii=False, indent=2)}
+
+## 作者已确认的前文事实（未列出的角色不可默认知情）
+{self.memory}
 
 ## 本章允许揭示的信息
 {json.dumps(chapter_request.get('secrets_to_reveal', []), ensure_ascii=False, indent=2)}
@@ -1649,10 +1680,12 @@ class ChiefEditorAgent:
             "suggestions": [],
         }
 
+    @stage('chat')
     def chat(self, message: str, chat_history: List[Dict] = None,
              agent_type: str = "chief_editor") -> Dict[str, Any]:
         """与总编Agent对话"""
         system_prompt = CHIEF_EDITOR_SYSTEM_PROMPT
+        character_context = None
 
         if agent_type == "worldview_checker":
             system_prompt = "你是世界观校验Agent。你的职责是检查设定冲突、力量体系、社会结构、技术水平、历史背景、地点/组织/规则是否一致。"
@@ -1677,15 +1710,21 @@ class ChiefEditorAgent:
                         ),
                         None,
                     )
-                    if matched:
-                        char = matched
-                char_name = char.get('name', '角色')
-                char_card = json.dumps(char, ensure_ascii=False, indent=2)
+                    if not matched:
+                        raise ValueError('Unknown character')
+                    char = matched
+                char_name = char.get('name') or char.get('username') or char.get('character_name') or '角色'
+                # Role play gets only this speaker's traits and confirmed knowledge,
+                # never the editor's global plot, other cards, or future state.
+                traits = ('name', 'personality', 'speech_style', 'speaking_style', 'voice', 'tone')
+                char_card = json.dumps({k: char[k] for k in traits if k in char}, ensure_ascii=False)
+            character_context = continuity.context_for_chapter(
+                self.project_id, self.chapter_request.get('chapter_number'), character=char_name)
             system_prompt = f"你正在扮演角色：{char_name}。\n你只能根据该角色已知信息、性格、目标、恐惧和关系行动。\n你不能替作者解释剧情，也不能知道角色不知道的事实。\n\n角色卡：\n{char_card}"
         elif agent_type == "conflict_pusher":
             system_prompt = "你是剧情冲突推动者。你的任务是让当前章节更有张力，但不能为了戏剧性破坏人物合理性和世界观。"
 
-        context = self._build_context()
+        context = self._build_context() if character_context is None else character_context
         full_system = f"{system_prompt}\n\n## 当前小说状态\n{context}"
 
         messages = []
@@ -1708,6 +1747,7 @@ class ChiefEditorAgent:
             "agent_type": agent_type,
         }
 
+    @stage('branch')
     def simulate_branch(self, simulation_request: Dict) -> Dict[str, Any]:
         """剧情推演（§6.3 推演级输入）"""
         context = self._build_context()
@@ -1768,6 +1808,8 @@ class ChiefEditorAgent:
     def _build_context(self) -> str:
         """构建用于LLM的上下文信息"""
         parts = []
+        if self.memory:
+            parts.append('### 作者已确认的前文事实（按角色区分）\n' + self.memory)
 
         if self.world:
             parts.append(f"### 世界观\n{json.dumps(self.world, ensure_ascii=False, indent=2)}")

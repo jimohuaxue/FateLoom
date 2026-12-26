@@ -5,10 +5,31 @@ LLM客户端封装
 
 import json
 import re
+from contextlib import contextmanager
 from typing import Optional, Dict, Any, List
-from openai import OpenAI
+from openai import APIConnectionError, APIError, APITimeoutError, OpenAI
 
 from ..config import Config
+from ..chapter_usage import measure
+
+
+@contextmanager
+def _provider_errors():
+    """Provider bodies may contain credentials. Keep only the category and HTTP status."""
+    try:
+        yield
+    except (APITimeoutError, TimeoutError):
+        raise TimeoutError('Model request timed out') from None
+    except (APIConnectionError, ConnectionError):
+        raise ConnectionError('Model API connection error') from None
+    except APIError as exc:
+        code = getattr(exc, 'status_code', None)
+        if code in (408, 504, 524):
+            raise TimeoutError(f'Model request timed out (HTTP {code})') from None
+        suffix = f' (HTTP {code})' if type(code) is int else ''
+        raise RuntimeError('Model request failed' + suffix) from None
+    except Exception:
+        raise RuntimeError('Model response unavailable') from None
 
 
 class LLMClient:
@@ -66,26 +87,29 @@ class LLMClient:
         if response_format:
             kwargs["response_format"] = response_format
         
-        if use_stream:
-            response_stream = self.client.chat.completions.create(**kwargs, stream=True)
-            chunks: List[str] = []
-            for chunk in response_stream:
-                choices = getattr(chunk, "choices", None) or []
-                if not choices:
-                    continue
-                delta = getattr(choices[0], "delta", None)
-                piece = getattr(delta, "content", None) if delta is not None else None
-                if isinstance(piece, list):
-                    piece = "".join(
-                        str(getattr(item, "text", item.get("text", "")) if isinstance(item, dict) else item)
-                        for item in piece
-                    )
-                if piece:
-                    chunks.append(str(piece))
-            content = "".join(chunks)
-        else:
-            response = self.client.chat.completions.create(**kwargs)
-            content = response.choices[0].message.content
+        with measure(kwargs, use_stream) as observe, _provider_errors():
+            if use_stream:
+                response_stream = self.client.chat.completions.create(**kwargs, stream=True)
+                chunks: List[str] = []
+                for chunk in response_stream:
+                    observe(chunk)
+                    choices = getattr(chunk, "choices", None) or []
+                    if not choices:
+                        continue
+                    delta = getattr(choices[0], "delta", None)
+                    piece = getattr(delta, "content", None) if delta is not None else None
+                    if isinstance(piece, list):
+                        piece = "".join(
+                            str(getattr(item, "text", item.get("text", "")) if isinstance(item, dict) else item)
+                            for item in piece
+                        )
+                    if piece:
+                        chunks.append(str(piece))
+                content = "".join(chunks)
+            else:
+                response = self.client.chat.completions.create(**kwargs)
+                observe(response)
+                content = response.choices[0].message.content
         # 部分模型（如MiniMax M2.5）会在content中包含<think>思考内容，需要移除
         content = re.sub(r'<think>[\s\S]*?</think>', '', content or '').strip()
         return content
@@ -125,4 +149,4 @@ class LLMClient:
         try:
             return json.loads(cleaned_response)
         except json.JSONDecodeError:
-            raise ValueError(f"LLM返回的JSON格式无效: {cleaned_response}")
+            raise ValueError('LLM 返回的 JSON 格式无效') from None

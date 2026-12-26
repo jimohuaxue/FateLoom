@@ -55,6 +55,7 @@ def fixture_artifacts(base, version, sha):
 
 
 def test_publish_only_verified_downloads(tmp_path, release):
+    release.check_paths(['FateLoom/resources/engine/runtime/Lib/site-packages/openai/resources/uploads/__init__.py'])
     version, sha = release.desktop_version(), 'a' * 40
     base, dest = tmp_path / 'jobs', tmp_path / 'public'
     fixture_artifacts(base, version, sha)
@@ -99,7 +100,10 @@ def test_display_desktop_version_on_home():
     assert 'VITE_FATELOOM_VERSION' in (ROOT / 'frontend/src/views/Home.vue').read_text()
 
 
-@pytest.mark.parametrize('tool', ['workspace_check.js', 'interruption_fixture.py', 'interruption_check.js'])
+@pytest.mark.parametrize('tool', ['workspace_check.js', 'interruption_fixture.py', 'interruption_check.js',
+                                  'check_credentials.py', 'test_upgrade.py', '.env.local', '.env.bak',
+                                  'logs/desktop.log', 'logs/engine.log.1', 'fateloom.sqlite3-wal',
+                                  'uploads/novel_chapters/sample/usage.json', 'secrets/llm_api_key'])
 def test_never_publish_test_instrumentation(tmp_path, release, tool):
     version, sha = release.desktop_version(), 'a' * 40
     base, dest = tmp_path / 'jobs', tmp_path / 'release'
